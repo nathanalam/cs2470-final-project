@@ -179,8 +179,8 @@ def test_resolve_table_pick_and_record_fields():
 def test_resolve_bracket_runs_half_pick_and_double():
     grid: dict[str, list[Scalar]] = {"batch_state_tokens": [128], "batch_sizes": ["steady-bracket"]}
     out = resolve(_spec("qwen3-8b.zeroshot", grid=grid), "NVIDIA L4")
-    assert out.grid == {"batch_sizes": [2, 4, 8]} and out.params["steady_bracket"] is True
-    assert steady_state.sizes_for(out.params, 128, [2, 4, 8]) == [2, 4, 8]
+    assert out.grid == {"batch_sizes": [1, 2, 4]} and out.params["steady_bracket"] is True
+    assert steady_state.sizes_for(out.params, 128, [1, 2, 4]) == [1, 2, 4]
     assert steady_state.sizes_for({}, 128, [1, 2]) == [1, 2]
 
 
@@ -200,7 +200,7 @@ def test_missing_pair_fails_by_default_and_waits_for_the_model_when_opted_in():
 
 def test_table_wins_over_the_formula_even_when_opted_in():
     out = resolve(_spec("qwen3-8b.zeroshot", steady_policy="table+formula"), "NVIDIA L4", FakeBatched())
-    assert out.params["batch_sizes_at"] == "128:4,1024:1" and out.params["steady_source"] == "table"
+    assert out.params["batch_sizes_at"] == "128:2,1024:1" and out.params["steady_source"] == "table"
 
 
 def test_formula_after_load_is_marked_predicted():
@@ -266,9 +266,11 @@ def test_formula_properties():
 
 
 def test_formula_backtest_against_measured_series():
-    """The opt-in formula reaches >= 80% of the throughput at the measured pick on every non-Laya entry
-    (31 of 36 series are >= 95%; the design doc's back-test). Picks beyond the largest batch that ran are
-    clamped to it."""
+    """The opt-in formula reaches >= 70% of the throughput at the measured pick on every non-Laya entry
+    (43 of 60 series are >= 95%). The design doc's back-test (31 of 36, worst 82%) predates the 2026-12-08
+    rule, under which a pick must be within 5% of the fastest batch: smaller picks are faster, and the formula
+    does not model the padded-batch penalty at long states (worst 72%, LFM2 on the H100 at 16,384 tokens).
+    Picks beyond the largest batch that ran are clamped to it."""
     weights = {s.name: s.weights_gb or 0.0 for s in CATALOG}
     worst = math.inf
     for e in BATCH:
@@ -283,7 +285,7 @@ def test_formula_backtest_against_measured_series():
             b = min(steady_state.formula(e.gpu, n, active_params=active, weights_gb=weights[e.model]), ran)
             assert pts[b].get("oom", 0) == 0
             worst = min(worst, pts[b]["decisions_per_s"] / pts[ref]["decisions_per_s"])
-    assert worst >= 0.8
+    assert worst >= 0.7
 
 
 # ---------------------------------------------------------------- runner and benchmark wiring
@@ -311,10 +313,10 @@ def _run(
 def test_runner_runs_only_the_steady_point(tmp_path, monkeypatch):
     rec = _run(tmp_path, monkeypatch, FakeBatched())
     m = rec.results["batch"]
-    assert rec.params["batch_sizes_at"] == "64:4,128:4" and rec.grid[batch_sweep.SIZES] == [4]
+    assert rec.params["batch_sizes_at"] == "64:2,128:2" and rec.grid[batch_sweep.SIZES] == [2]
     assert rec.params["steady_runs"] == "20261109-231713-a38ec98c"
-    assert {int(h[2]) for k in m if (h := re.match(r"batch_s(\d+)_b(\d+)_", k))} == {4}
-    assert "batch_s64_b4_peak_mb" not in m  # no CUDA under the fake
+    assert {int(h[2]) for k in m if (h := re.match(r"batch_s(\d+)_b(\d+)_", k))} == {2}
+    assert "batch_s64_b2_peak_mb" not in m  # no CUDA under the fake
 
 
 def test_runner_fails_before_loading_the_model(tmp_path, monkeypatch):
@@ -341,12 +343,12 @@ def test_runner_formula_after_load(tmp_path, monkeypatch):
 
 
 def test_steady_pick_that_runs_out_of_memory_is_halved(tmp_path, monkeypatch):
-    rec = _run(tmp_path, monkeypatch, FakeBatched(oom_at=4))  # the L4 pick is 4 at both lengths
+    rec = _run(tmp_path, monkeypatch, FakeBatched(oom_at=2))  # the L4 pick is 2 at both lengths
     m = rec.results["batch"]
     for n in (64, 128):
-        assert m[f"batch_s{n}_b4_oom"] == 1 and m[f"batch_s{n}_steady_fallback"] == 2
-        assert m[f"batch_s{n}_b2_wall_ms"] > 0
-    assert "B=4 out of memory; ran B=2" in str(rec.meta["batch_s64_steady_fallback"])
+        assert m[f"batch_s{n}_b2_oom"] == 1 and m[f"batch_s{n}_steady_fallback"] == 1
+        assert m[f"batch_s{n}_b1_wall_ms"] > 0
+    assert "B=2 out of memory; ran B=1" in str(rec.meta["batch_s64_steady_fallback"])
 
 
 def test_nothing_fits_records_zero(tmp_path, monkeypatch):
@@ -355,9 +357,9 @@ def test_nothing_fits_records_zero(tmp_path, monkeypatch):
 
 
 def test_bracket_and_explicit_sweeps_keep_the_oom_point(tmp_path, monkeypatch):
-    m = _run(tmp_path, monkeypatch, FakeBatched(oom_at=8), sizes="steady-bracket").results["batch"]
-    assert m["batch_s64_b8_oom"] == 1 and "batch_s64_steady_fallback" not in m
-    assert m["batch_s64_b4_wall_ms"] > 0 and m["batch_s64_b2_wall_ms"] > 0
+    m = _run(tmp_path, monkeypatch, FakeBatched(oom_at=4), sizes="steady-bracket").results["batch"]
+    assert m["batch_s64_b4_oom"] == 1 and "batch_s64_steady_fallback" not in m
+    assert m["batch_s64_b2_wall_ms"] > 0 and m["batch_s64_b1_wall_ms"] > 0
     assert not steady_state.halves_on_oom({})
     assert steady_state.fallback_sizes(16) == [8, 4, 2, 1] and steady_state.fallback_sizes(1) == []
 

@@ -10,13 +10,16 @@ measured answer for each pair and explains how future runs pick it automatically
 1. Run the model at batch 1, 2, 4, 8, ... (the `batch` benchmark, or `jeval_concurrency` for vLLM).
 2. At each batch, measure how busy the GPU is (`kernel_busy`: GPU kernel time / wall time, from a
    torch.profiler trace) and how fast it goes (decisions per second).
-3. The steady-state batch **B\*** is the **smallest batch where the GPU is >= 95% busy and no bigger batch is
-   >= 5% faster** (`report_steady.steady`).
+3. The steady-state batch **B\*** is the **smallest batch where the GPU is >= 95% busy and no other batch,
+   bigger or smaller, is >= 5% faster** (`report_steady.steady`), i.e. it is within 5% of the fastest batch.
    - Busy alone is not enough: the GPU can be busy with small, inefficient work while a bigger batch still
      gets more done.
    - Speed alone is not enough: throughput can flatten while the CPU still leaves the GPU idle.
+   - Smaller batches count too (since 2026-12-08). Before, only bigger batches did, so where B = 1 was just
+     under 95% busy and the fastest, the rule picked a busier but slower batch (up to 49% slower at long
+     states). Ten table entries changed; `results/length_findings.md` lists them.
 4. When no batch reaches 95% (the CPU holds the GPU back however large the batch), the table records the
-   **plateau** instead: the smallest batch no bigger one beats by 5%. Runs at a plateau batch are *not* at
+   **plateau** instead: the smallest batch within 5% of the fastest. Runs at a plateau batch are *not* at
    steady state, and the record says so.
 
 For OpenJev on vLLM there is no kernel trace, so the busy signal is nvidia-smi's per-GPU utilization, and
@@ -29,8 +32,8 @@ Default setup, **batch at 128-token / 1024-token states**. `*` = 95% busy not re
 
 | Model | L4 | A100-SXM4 | A100-PCIe | H100 | H200 | B200 |
 |---|---|---|---|---|---|---|
-| qwen3-8b.zeroshot | 4 / 1 | 1 / 1 | - | 4 / 4 | 4 / 4 | 64 / 4* |
-| qwen35-9b.zeroshot | 4 / 1 | - | - | - | - | - |
+| qwen3-8b.zeroshot | 2 / 1* | 1 / 1 | - | 4 / 1* | 4 / 1* | 64 / 1* |
+| qwen35-9b.zeroshot | 2 / 1* | - | - | - | - | - |
 | jevk5-9b | 2 / 1 | - | - | - | - | - |
 | kev-4b.hybrid | 8 / 1 | 16 / 2* | - | 16 / 2* | 16 / 2* | 16 / 8* |
 | lfm2-8b-a1b.zeroshot | 2 / 1* | 32 / 32* | 32 / 32 (overlapped) | 32 / 16 (overlapped) | 32 / 8 (overlapped) | 32 / 16 (overlapped) |
@@ -128,8 +131,10 @@ batch  = tokens / tokens per request, rounded to a power of 2, capped by memory
 In words: every forward pass costs the CPU a fixed 10-30 ms to launch, so the GPU needs much more work than
 that per pass. Start from the GPU's number, scale it up for models smaller than ~8B active parameters (less
 GPU work per token), and divide by the request length. The table always wins where it has an entry; formula
-picks are recorded as `predicted` and are for exploring new GPUs, not for results to cite. On the 36 measured
-series this estimate is within 5% of the best throughput in 31 (worst 82%).
+picks are recorded as `predicted` and are for exploring new GPUs, not for results to cite. Against the
+measured picks of the 60 non-Laya series (rule of 2026-12-08) it is within 5% of the pick's throughput in 43
+(worst 72%, at long states, where it does not model the padded-batch penalty); the design doc's back-test
+(31 of 36, worst 82%) used the earlier rule.
 
 **Checking a pick.** `batch_sizes = ["steady-bracket"]` runs half, the pick and double. If double is >= 5%
 faster or the pick is no longer 95% busy, re-sweep and update the table.
@@ -151,8 +156,8 @@ Every entry, with the setup it was measured under and its source run (all on Mod
 
 | Model | GPU | Setup | Batch at 128 tokens | Batch at 1024 tokens | Steady state reached? | Source run |
 |---|---|---|---|---|---|---|
-| qwen3-8b.zeroshot | L4 | inline prep | 4 | 1 | yes | 20261109-231713-a38ec98c |
-| qwen35-9b.zeroshot | L4 | inline prep | 4 | 1 | yes | 20261119-225425-e0d0badf |
+| qwen3-8b.zeroshot | L4 | inline prep | 2 | 1 | 128: plateau, 1024: reached | 20261109-231713-a38ec98c |
+| qwen35-9b.zeroshot | L4 | inline prep | 2 | 1 | 128: plateau, 1024: reached | 20261119-225425-e0d0badf |
 | jevk5-9b | L4 | inline prep | 2 | 1 | yes | 20261119-230530-ed7206a6 |
 | kev-4b.hybrid | L4 | default | 8 | 1 | yes | 20261109-230438-4ddb0b2d |
 | lfm2-8b-a1b.zeroshot | L4 | inline prep | 2 | 1 | no (plateau) | 20261119-224843-9162d873 |
@@ -171,7 +176,7 @@ Every entry, with the setup it was measured under and its source run (all on Mod
 | laya.english | A100-SXM4 | graphs mode | 32 | 32 | no (plateau) | 20261109-230556-bc2c7922 |
 | laya.english | A100-SXM4 | compile mode | 32 | 32 | no (plateau) | 20261109-230701-057912aa |
 | laya.english | A100-SXM4 | compile_graphs mode | 32 | 32 | no (plateau) | 20261109-230957-e4075dcf |
-| qwen3-8b.zeroshot | H100 | inline prep | 4 | 4 | yes | 20261109-211259-b63a8b3e |
+| qwen3-8b.zeroshot | H100 | inline prep | 4 | 1 | 128: reached, 1024: plateau | 20261109-211259-b63a8b3e |
 | lfm2-8b-a1b.zeroshot | H100 | overlapped prep | 32 | 16 | yes | 20261122-175440-dc068906 |
 | lfm2-8b-a1b.zeroshot | H100 | pretokenized prep | 32 | 16 | yes | 20261119-230040-acb6fcff |
 | lfm2-8b-a1b.zeroshot | H100 | inline prep | 32 | 16 | no (plateau) | 20261119-222604-5a3f7682 |
@@ -180,7 +185,7 @@ Every entry, with the setup it was measured under and its source run (all on Mod
 | laya.english | H100 | graphs mode | 64 | 16 | no (plateau) | 20261109-230623-02c3b499 |
 | laya.english | H100 | compile mode | 64 | 32 | no (plateau) | 20261109-230730-559ab4d1 |
 | laya.english | H100 | compile_graphs mode | 64 | 32 | no (plateau) | 20261109-231109-e21280ed |
-| qwen3-8b.zeroshot | H200 | inline prep | 4 | 4 | yes | 20261109-231248-7eb18713 |
+| qwen3-8b.zeroshot | H200 | inline prep | 4 | 1 | 128: reached, 1024: plateau | 20261109-231248-7eb18713 |
 | lfm2-8b-a1b.zeroshot | H200 | overlapped prep | 32 | 8 | yes | 20261122-181037-5b2031f6 |
 | lfm2-8b-a1b.zeroshot | H200 | inline prep | 32 | 16 | no (plateau) | 20261119-222601-ced5a93f |
 | kev-4b.hybrid | H200 | default | 16 | 2 | no (plateau) | 20261109-230438-b785789f |
@@ -188,7 +193,7 @@ Every entry, with the setup it was measured under and its source run (all on Mod
 | laya.english | H200 | graphs mode | 64 | 64 | no (plateau) | 20261109-230603-94e3dd99 |
 | laya.english | H200 | compile mode | 32 | 32 | no (plateau) | 20261109-230702-5f3feeec |
 | laya.english | H200 | compile_graphs mode | 32 | 32 | no (plateau) | 20261109-230958-c55ccaa2 |
-| qwen3-8b.zeroshot | B200 | inline prep | 64 | 4 | 128: plateau, 1024: reached | 20261109-231135-fd87886c |
+| qwen3-8b.zeroshot | B200 | inline prep | 64 | 1 | no (plateau) | 20261109-231135-fd87886c |
 | lfm2-8b-a1b.zeroshot | B200 | overlapped prep | 32 | 16 | yes | 20261122-181855-63c8017d |
 | lfm2-8b-a1b.zeroshot | B200 | inline prep | 32 | 16 | no (plateau) | 20261119-222600-33e72d92 |
 | kev-4b.hybrid | B200 | default | 16 | 8 | no (plateau) | 20261109-230440-c7b126b6 |
@@ -214,10 +219,10 @@ picking a batch, two things matter:
   3% faster). A padded batch loses more as the state grows: B = 2 runs 10-21% slower per decision than B = 1 at
   4,096 tokens (1% for LFM2 on the H100), 16-33% at 8,192 and 28-53% at 16,384, most likely because it takes a
   masked attention kernel instead of the causal one (not traced).
-  The rule above only asks that no *larger* batch be 5% faster, so where B = 1 is just under 95% busy
-  (0.93-0.948) the rule's pick is a larger, slower batch: qwen3-8b on the H100 at 4,096 and 8,192 (B = 1 is 21%
-  and 49% faster), LFM2 on the H100 at 8,192 and 16,384 (23%, 39%) and on the L4 at 16,384 (44%). The rows
-  below are what the rule gives, as the test requires; `LONG_NOTES` in the code marks those five.
+  So the pick is B = 1 in 11 of 12 series. Where B = 1 is the fastest but just under 95% busy (0.92-0.948:
+  LFM2 on the L4 at every length, qwen3-8b on the H100 at 4,096 and 8,192, LFM2 on the H100 at 8,192 and
+  16,384) it is a plateau pick. Under the rule before 2026-12-08, five of these picks were a larger batch that
+  was busier but 17-33% slower.
 - **Memory caps the batch.** On the L4, qwen3-8b fits B = 2 at 16,384 tokens and LFM2 B = 4 at 4,096; on the
   H100, LFM2 fits B = 16 at 16,384 (OOM points are in the records).
 
@@ -228,13 +233,13 @@ picking a batch, two things matter:
 | qwen3-8b.zeroshot | L4 | inline prep | 16384 | 1 | yes | 20261208-224626-3c574647 |
 | lfm2-8b-a1b.zeroshot | L4 | overlapped prep | 4096 | 1 | no (plateau) | 20261208-224627-a371a4b5 |
 | lfm2-8b-a1b.zeroshot | L4 | overlapped prep | 8192 | 1 | no (plateau) | 20261208-224621-91bc1ba0 |
-| lfm2-8b-a1b.zeroshot | L4 | overlapped prep | 16384 | 2 | yes | 20261208-224628-7e852af8 |
-| qwen3-8b.zeroshot | H100 | inline prep | 4096 | 4 | yes | 20261208-224622-667ad5f5 |
-| qwen3-8b.zeroshot | H100 | inline prep | 8192 | 2 | yes | 20261208-224624-d52f680f |
+| lfm2-8b-a1b.zeroshot | L4 | overlapped prep | 16384 | 1 | no (plateau) | 20261208-224628-7e852af8 |
+| qwen3-8b.zeroshot | H100 | inline prep | 4096 | 1 | no (plateau) | 20261208-224622-667ad5f5 |
+| qwen3-8b.zeroshot | H100 | inline prep | 8192 | 1 | no (plateau) | 20261208-224624-d52f680f |
 | qwen3-8b.zeroshot | H100 | inline prep | 16384 | 1 | yes | 20261208-224624-e62dff70 |
 | lfm2-8b-a1b.zeroshot | H100 | overlapped prep | 4096 | 16 | yes | 20261208-224633-7747674a |
-| lfm2-8b-a1b.zeroshot | H100 | overlapped prep | 8192 | 8 | yes | 20261208-224619-f86dda7e |
-| lfm2-8b-a1b.zeroshot | H100 | overlapped prep | 16384 | 2 | yes | 20261208-224625-84241378 |
+| lfm2-8b-a1b.zeroshot | H100 | overlapped prep | 8192 | 1 | no (plateau) | 20261208-224619-f86dda7e |
+| lfm2-8b-a1b.zeroshot | H100 | overlapped prep | 16384 | 1 | no (plateau) | 20261208-224625-84241378 |
 
 ## d1-3B (`vl_batch`)
 

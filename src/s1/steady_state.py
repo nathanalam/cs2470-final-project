@@ -1,8 +1,9 @@
 """The steady-state batch for a run: the batch size (or, for vLLM, the concurrency) that keeps this GPU busy.
 
 Method (agreed 2026-11-19): every model x GPU pair is compared at its own steady state, the smallest batch
-with GPU kernel time >= 95% of wall time that no larger batch beats by >= 5% in throughput
-(`report_steady.steady`). This module stores the answers of the sweeps we ran, so a config can say
+with GPU kernel time >= 95% of wall time that no other batch (larger or smaller, since 2026-12-08) beats by
+>= 5% in throughput (`report_steady.steady`). This module stores the answers of the sweeps we ran, so a
+config can say
 
     [grid]
     batch_sizes = ["steady"]            # or ["steady-bracket"]: half, the pick and double, to re-check it
@@ -138,8 +139,8 @@ def gpu_key(detected: str) -> str:
 # tests/test_steady_state.py recomputes every row from its run.
 _BATCH = """
 # model               gpu        b128 b1024 s128 s1024 run                       setup
-qwen3-8b.zeroshot     L4         4    1     R    R     20261109-231713-a38ec98c  batch_host_prep=inline
-qwen35-9b.zeroshot    L4         4    1     R    R     20261119-225425-e0d0badf  batch_host_prep=inline
+qwen3-8b.zeroshot     L4         2    1     P    R     20261109-231713-a38ec98c  batch_host_prep=inline
+qwen35-9b.zeroshot    L4         2    1     P    R     20261119-225425-e0d0badf  batch_host_prep=inline
 jevk5-9b              L4         2    1     R    R     20261119-230530-ed7206a6  batch_host_prep=inline
 kev-4b.hybrid         L4         8    1     R    R     20261109-230438-4ddb0b2d  -
 lfm2-8b-a1b.zeroshot  L4         2    1     P    P     20261119-224843-9162d873  batch_host_prep=inline,semif_experts_implementation=
@@ -158,7 +159,7 @@ laya.english          A100-SXM4  32   32    P    P     20261109-230437-6351524c 
 laya.english          A100-SXM4  32   32    P    P     20261109-230556-bc2c7922  laya_mode=graphs
 laya.english          A100-SXM4  32   32    P    P     20261109-230701-057912aa  laya_mode=compile
 laya.english          A100-SXM4  32   32    P    P     20261109-230957-e4075dcf  laya_mode=compile_graphs
-qwen3-8b.zeroshot     H100       4    4     R    R     20261109-211259-b63a8b3e  batch_host_prep=inline
+qwen3-8b.zeroshot     H100       4    1     R    P     20261109-211259-b63a8b3e  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  H100       32   16    R    R     20261122-175440-dc068906  batch_host_prep=overlapped,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  H100       32   16    R    R     20261119-230040-acb6fcff  batch_host_prep=pretokenized,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  H100       32   16    P    P     20261119-222604-5a3f7682  batch_host_prep=inline,semif_experts_implementation=
@@ -167,7 +168,7 @@ laya.english          H100       64   32    P    P     20261109-230439-caedab1a 
 laya.english          H100       64   16    P    P     20261109-230623-02c3b499  laya_mode=graphs
 laya.english          H100       64   32    P    P     20261109-230730-559ab4d1  laya_mode=compile
 laya.english          H100       64   32    P    P     20261109-231109-e21280ed  laya_mode=compile_graphs
-qwen3-8b.zeroshot     H200       4    4     R    R     20261109-231248-7eb18713  batch_host_prep=inline
+qwen3-8b.zeroshot     H200       4    1     R    P     20261109-231248-7eb18713  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  H200       32   8     R    R     20261122-181037-5b2031f6  batch_host_prep=overlapped,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  H200       32   16    P    P     20261119-222601-ced5a93f  batch_host_prep=inline,semif_experts_implementation=
 kev-4b.hybrid         H200       16   2     P    P     20261109-230438-b785789f  -
@@ -175,7 +176,7 @@ laya.english          H200       64   32    P    P     20261109-230438-3115efc1 
 laya.english          H200       64   64    P    P     20261109-230603-94e3dd99  laya_mode=graphs
 laya.english          H200       32   32    P    P     20261109-230702-5f3feeec  laya_mode=compile
 laya.english          H200       32   32    P    P     20261109-230958-c55ccaa2  laya_mode=compile_graphs
-qwen3-8b.zeroshot     B200       64   4     P    R     20261109-231135-fd87886c  batch_host_prep=inline
+qwen3-8b.zeroshot     B200       64   1     P    P     20261109-231135-fd87886c  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  B200       32   16    R    R     20261122-181855-63c8017d  batch_host_prep=overlapped,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  B200       32   16    P    P     20261119-222600-33e72d92  batch_host_prep=inline,semif_experts_implementation=
 kev-4b.hybrid         B200       16   8     P    P     20261109-230440-c7b126b6  -
@@ -189,10 +190,9 @@ laya.english          B200       32   32    P    P     20261109-230930-a0cb6370 
 # rows (state >= 16,384 reference tokens) cut to each length. An entry covers its one length (and, via
 # `nearest`, lengths within 2x of it); `_batch` picks the entry per length, so a run at [128, 16384] takes its
 # 128 batch from _BATCH and its 16384 batch from here. Status R/P as above.
-# Caveat (results/length_findings.md): at these lengths B = 1 is the fastest batch in 11 of 12 series; a
-# padded batch (B >= 2) most likely takes a slower masked-attention path. The rule (smallest >= 95%-busy batch
-# no LARGER batch beats) never compares against smaller batches, so five picks below run 17-33% slower than
-# B = 1; LONG_NOTES says which.
+# At these lengths B = 1 is the fastest batch in 11 of 12 series (a padded batch most likely takes a slower
+# masked-attention path, results/length_findings.md), so most picks are B = 1, several as a plateau: B = 1 is
+# the fastest but 0.92-0.948 kernel-busy.
 _LONG = """
 # model               gpu        tokens batch status run                       setup
 qwen3-8b.zeroshot     L4         4096   1     R      20261208-224621-5303fc4f  batch_host_prep=inline
@@ -200,13 +200,13 @@ qwen3-8b.zeroshot     L4         8192   1     R      20261208-224626-bd6dddbc  b
 qwen3-8b.zeroshot     L4         16384  1     R      20261208-224626-3c574647  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  L4         4096   1     P      20261208-224627-a371a4b5  batch_host_prep=overlapped,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  L4         8192   1     P      20261208-224621-91bc1ba0  batch_host_prep=overlapped,semif_experts_implementation=
-lfm2-8b-a1b.zeroshot  L4         16384  2     R      20261208-224628-7e852af8  batch_host_prep=overlapped,semif_experts_implementation=
-qwen3-8b.zeroshot     H100       4096   4     R      20261208-224622-667ad5f5  batch_host_prep=inline
-qwen3-8b.zeroshot     H100       8192   2     R      20261208-224624-d52f680f  batch_host_prep=inline
+lfm2-8b-a1b.zeroshot  L4         16384  1     P      20261208-224628-7e852af8  batch_host_prep=overlapped,semif_experts_implementation=
+qwen3-8b.zeroshot     H100       4096   1     P      20261208-224622-667ad5f5  batch_host_prep=inline
+qwen3-8b.zeroshot     H100       8192   1     P      20261208-224624-d52f680f  batch_host_prep=inline
 qwen3-8b.zeroshot     H100       16384  1     R      20261208-224624-e62dff70  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  H100       4096   16    R      20261208-224633-7747674a  batch_host_prep=overlapped,semif_experts_implementation=
-lfm2-8b-a1b.zeroshot  H100       8192   8     R      20261208-224619-f86dda7e  batch_host_prep=overlapped,semif_experts_implementation=
-lfm2-8b-a1b.zeroshot  H100       16384  2     R      20261208-224625-84241378  batch_host_prep=overlapped,semif_experts_implementation=
+lfm2-8b-a1b.zeroshot  H100       8192   1     P      20261208-224619-f86dda7e  batch_host_prep=overlapped,semif_experts_implementation=
+lfm2-8b-a1b.zeroshot  H100       16384  1     P      20261208-224625-84241378  batch_host_prep=overlapped,semif_experts_implementation=
 """  # noqa: E501
 
 # OpenJev on vLLM: jeval_concurrency, 1,000 JEVal questions, steady = < 5% more q/s at the next step and
@@ -239,13 +239,6 @@ NOTES = {  # (model, gpu) -> what a reader of a plateau entry should know
     ("kev-4b.hybrid", "H200"): "kernel_busy 0.23-0.32 at 1024 tokens; batching does not fix it",
     ("kev-4b.hybrid", "B200"): "kernel_busy 0.23-0.32 at 1024 tokens; batching does not fix it",
 }
-LONG_NOTES = {  # (model, gpu, length) -> how the rule's pick compares with B = 1 (results/length_findings.md)
-    ("qwen3-8b.zeroshot", "H100", 4096): "B = 1 is 21% faster (kernel_busy 0.93)",
-    ("qwen3-8b.zeroshot", "H100", 8192): "B = 1 is 49% faster (kernel_busy 0.948)",
-    ("lfm2-8b-a1b.zeroshot", "L4", 16384): "B = 1 is 44% faster (kernel_busy 0.93)",
-    ("lfm2-8b-a1b.zeroshot", "H100", 8192): "B = 1 is 23% faster (kernel_busy 0.93)",
-    ("lfm2-8b-a1b.zeroshot", "H100", 16384): "B = 1 is 39% faster (kernel_busy 0.948)",
-}
 _STATUS: dict[str, Status] = {"R": REACHED, "P": PLATEAU}
 
 
@@ -271,8 +264,7 @@ def _batch_entry(row: list[str]) -> Entry:
 
 def _long_entry(row: list[str]) -> Entry:
     m, g, n, b, st, run, setup = row
-    note = LONG_NOTES.get((m, g, int(n)), "")
-    return Entry(m, g, {int(n): int(b)}, {int(n): _STATUS[st]}, (run,), _setup(setup), note=note)
+    return Entry(m, g, {int(n): int(b)}, {int(n): _STATUS[st]}, (run,), _setup(setup))
 
 
 def _concurrency_entry(row: list[str]) -> Entry:

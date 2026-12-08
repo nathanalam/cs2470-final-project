@@ -5,9 +5,11 @@ so mixes batch size into the result).
 - **Batch models** (`batch` benchmark): utilization is `batch_s<L>_b<B>_kernel_busy`, GPU kernel time over
   wall time per batch from a torch.profiler trace. Values above 1 (up to ~1.2) are trace inflation and count
   as busy. The steady-state batch B* at state length L is the smallest B with kernel_busy >= 0.95 whose
-  decisions/s no larger batch that ran beats by >= 5%. When no B qualifies, B* is "not reached" and the
-  report gives the highest kernel_busy and the throughput plateau (the same rule without the utilization
-  condition).
+  decisions/s no other batch that ran (larger or smaller) beats by >= 5%: it must be within 5% of the fastest.
+  When no B qualifies, B* is "not reached" and the report gives the highest kernel_busy and the throughput
+  plateau (the same rule without the utilization condition: the smallest B within 5% of the fastest).
+  Until 2026-12-08 only larger batches counted, which let a busy but slower batch win where a smaller one was
+  faster (long states, results/length_findings.md).
 - **OpenJev** (vLLM, `jeval` benchmark): there is no per-batch kernel trace, only nvidia-smi. Steady state
   is the smallest `jeval_concurrency` whose questions/s gain to the next concurrency is < 5% and whose
   per-GPU utilization is >= 95% (`gpu0_util_pct`, detailed metrics). nvidia-smi's utilization only says some
@@ -29,7 +31,7 @@ from . import report_roofline as rr
 from .record import Metrics, RunRecord
 
 BUSY = 0.95  # kernel_busy / utilization threshold
-GAIN = 0.05  # a larger batch "beats" a smaller one when its throughput is >= 5% higher
+GAIN = 0.05  # another batch "beats" this one when its throughput is >= 5% higher
 LENGTHS = (128, 1024)  # state lengths the steady-state tables report
 FINDINGS = "steady_state_findings.md"  # prose in results/, next to roofline_findings.md
 OPENJEV = "openjev"
@@ -63,7 +65,7 @@ def _f(v: float, digits: int = 0) -> str:
 class Steady:
     length: int
     b_star: int | None  # None: not reached
-    plateau: int | None  # smallest B that no larger batch beats by >= GAIN (no utilization condition)
+    plateau: int | None  # smallest B that no other batch beats by >= GAIN (no utilization condition)
     max_busy: float
     max_busy_b: int
     ooms: tuple[int, ...]
@@ -81,7 +83,8 @@ class Steady:
 
 
 def _unbeaten(b: int, dps: Mapping[int, float]) -> bool:
-    return all(v < (1 + GAIN) * dps[b] for c, v in dps.items() if c > b)
+    """No other batch that ran (larger or smaller) is >= GAIN faster: b is within 5% of the fastest."""
+    return all(v < (1 + GAIN) * dps[b] for c, v in dps.items() if c != b)
 
 
 def steady(points: Mapping[int, Metrics], length: int) -> Steady | None:

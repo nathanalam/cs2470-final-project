@@ -29,10 +29,11 @@ kernel_ms, kernel_busy, cpu_share, ...; see batch_sweep.py) plus
 The FLOP and byte counts charge the vision tower (rows = tiles, tokens = padded patches) and the projector
 (tokens = image tokens) with `flops.vision_stacks`, and the language model with `flops.arch`.
 
-Steady state (the project's rule, 2026-11-19): per (arm, px), B* is the smallest B with kernel_busy >= 0.95
-whose decisions_per_s no larger B beats by more than 5%; if no B reaches 0.95, the B with the most
-decisions_per_s, flagged `_bstar_busy = 0`. `vl_batch_<arm>_p<px>_bstar` and `_bstar_*` copies of that point
-are recorded, and the headlines compare the arms at their own B* at the largest px:
+Steady state (the project's rule, 2026-11-19; smaller B count too since 2026-12-08): per (arm, px), B* is
+the smallest B with kernel_busy >= 0.95 whose decisions_per_s no other B (larger or smaller) beats by more
+than 5%; if no B reaches 0.95, the B with the most decisions_per_s, flagged `_bstar_busy = 0`.
+`vl_batch_<arm>_p<px>_bstar` and `_bstar_*` copies of that point are recorded, and the headlines compare the
+arms at their own B* at the largest px:
     vl_batch_image_text_ms   ms_per_decision image / text      vl_batch_image_text_mem   peak_mb_per_decision
     vl_batch_image_none_ms   ms_per_decision image / none
 
@@ -78,7 +79,7 @@ PX = "vl_batch_image_px"
 SIZES = "vl_batch_sizes"
 ARMS = ("image", "text", "none")
 BUSY = 0.95  # steady state: kernel_busy at least this
-BEATEN = 1.05  # ...and no larger batch more than 5% faster
+BEATEN = 1.05  # ...and no other batch (larger or smaller) more than 5% faster, as report_steady.steady
 Request = tuple[object, ...]
 Call = Callable[[], Mapping[str, int]]
 BSTAR_KEYS = (
@@ -243,7 +244,7 @@ def steady_state(m: Metrics, series: str, sizes: Sequence[int]) -> int | None:
         return None
     rate = {b: m[f"{series}b{b}_decisions_per_s"] for b in ran}
     for b in (b for b in ran if m.get(f"{series}b{b}_kernel_busy", 0.0) >= BUSY):
-        if all(rate[c] <= BEATEN * rate[b] for c in ran if c > b):
+        if all(rate[c] <= BEATEN * rate[b] for c in ran if c != b):
             return b
     return max(ran, key=lambda b: rate[b])
 
