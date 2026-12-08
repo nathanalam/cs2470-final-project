@@ -137,6 +137,28 @@ def answer(row: Row, scores: Sequence[float]) -> dict[str, object]:
     return score_answer(scores)
 
 
+def batch_answers(
+    requests: Sequence[tuple[str, Mapping[str, object]]],
+    letter_logits: Sequence[Sequence[float]],
+    max_options: int,
+    temperature: float,
+) -> list[dict[str, object]]:
+    """One {key: answer} per request from a batch's option-letter logits (one row per question, in
+    prepare_batch's order), read out as decide does: the first len(options) letters / temperature."""
+    out: list[dict[str, object]] = []
+    i = 0
+    for _, questions in requests:
+        answers: dict[str, object] = {}
+        for key, q in questions.items():
+            row = to_row(q, max_options)
+            answers[key] = answer(row, [float(x) / temperature for x in letter_logits[i][: len(row.options)]])
+            i += 1
+        out.append(answers)
+    if i != len(letter_logits):
+        raise ValueError(f"{len(letter_logits)} logit rows for {i} questions")
+    return out
+
+
 @dataclass(frozen=True)
 class Prepared:
     """A batch after host preparation (SemIf.prepare_batch): left-padded ids and mask on the host."""
@@ -248,6 +270,14 @@ class SemIf:
                 prompts.append(self._checked(self.encode(prompt)))
         ids, mask = self._pad(prompts)
         return Prepared(ids=ids, mask=mask, decisions=len(prompts), real_tokens=sum(len(p) for p in prompts))
+
+    def answer_batch(self, requests: Sequence[tuple[str, Mapping[str, object]]]) -> list[dict[str, object]]:
+        """decide_batch with the answers: the same left-padded forward, then decide's softmax per question,
+        one {key: answer} per request (batch_check compares them with decide's)."""
+        self.run_batch(self.prepare_batch(requests))
+        if self.last_letter_logits is None:
+            raise RuntimeError("run_batch left no letter logits")
+        return batch_answers(requests, self.last_letter_logits.tolist(), self.max_options, self.temperature)
 
     def pin_batch(self, prepared: Prepared) -> Prepared:
         """Page-lock the host tensors so run_batch's non_blocking copy is a true async copy (overlapped)."""

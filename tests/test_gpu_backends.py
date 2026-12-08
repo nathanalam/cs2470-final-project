@@ -244,6 +244,23 @@ def test_semif_answers():
     assert semif.answer(semif.to_row(CHOICE, 16), [0.0, 2.0, 1.0])["choice"] == "opt_2"
 
 
+def test_semif_batch_answers_read_each_row_as_decide_does():
+    reqs = [("s1", {"a": CHOICE}), ("s2", {"b": NOUL, "c": CHOICE})]
+    # one row per question (16 letters each); only the first len(options) letters count
+    logits = [[0.0, 2.0, 1.0] + [9.0] * 13, [math.log(3), 0.0] + [9.0] * 14, [1.0, 0.0, 0.0] + [9.0] * 13]
+    got = semif.batch_answers(reqs, logits, 16, 1.0)
+    assert [list(a) for a in got] == [["a"], ["b", "c"]]
+    assert got[0]["a"] == semif.answer(semif.to_row(CHOICE, 16), [0.0, 2.0, 1.0])
+    b, c = got[1]["b"], got[1]["c"]
+    assert isinstance(b, dict) and isinstance(c, dict)
+    assert b["noul"] == pytest.approx(0.75)
+    assert c["choice"] == "opt_1"
+    halved = semif.batch_answers(reqs, logits, 16, 2.0)  # temperature divides the logits
+    assert halved[0]["a"] == semif.answer(semif.to_row(CHOICE, 16), [0.0, 1.0, 0.5])
+    with pytest.raises(ValueError, match="logit rows"):
+        semif.batch_answers(reqs, [*logits, logits[0]], 16, 1.0)
+
+
 # --- laya ---------------------------------------------------------------------------------------
 
 

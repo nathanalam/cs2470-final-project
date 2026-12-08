@@ -16,6 +16,7 @@ from s1.config import RunSpec
 from s1.launch import modal_app
 from s1.launch.base import Resources
 from s1.models.backends import laya
+from tests.conftest import EchoModel
 from tests.test_flops import QWEN3_8B
 from tests.test_roofline import _no_gpu, row
 
@@ -396,6 +397,109 @@ def test_overlap_prefetches_the_next_batch_and_wraps():
     assert runs == ["run a", "run b", "run c", "run a"]
     assert order.count("prep a") == 2 and order.count("prep b") == 1  # wrapped prefetch of a, b never twice
     assert len(ov.waits_ms) == 4
+
+
+# ---- batch_check: batched answers vs batch-1 answers ----
+
+
+class FakeAnswering(FakeBatched):
+    """decide answers as EchoModel; answer_batch the same, shifted by `drift` x (position in the batch), so a
+    drift of 0 is a correct batched path and a large one a padding bug that hits every row but the first."""
+
+    def __init__(self, drift: float = 0.0, oom_at: int = 0):
+        super().__init__()
+        self.drift, self.check_oom_at, self.batch_lens = drift, oom_at, []
+
+    def decide(self, state, questions):
+        self.pending.append({"rows": 1, "tokens": 1, "past": 0, "kept": 1, "cached": False, "ms": 1.0})
+        return EchoModel().decide(state, questions)
+
+    def answer_batch(self, requests):
+        if self.check_oom_at and len(requests) >= self.check_oom_at:
+            raise RuntimeError("CUDA out of memory. Tried to allocate 2.00 GiB")
+        self.batch_lens.append(len(requests))
+        self.decide_batch(requests)
+        out = []
+        for i, (s, q) in enumerate(requests):
+            ((key, a),) = EchoModel().decide(s, q).items()
+            d = self.drift * i
+            if a["type"] == "noul":
+                a = {**a, "noul": a["noul"] - d}
+            else:
+                probs = list(a["probabilities"])
+                a = {**a, "probabilities": {o: p - d if o == probs[0] else p + d / (len(probs) - 1)
+                                            for o, p in a["probabilities"].items()}}  # fmt: skip
+            out.append({key: a})
+        return out
+
+
+def _answers(*probs):
+    return [{"q": {"type": "choice", "choice": "a", "probabilities": dict(zip("abc", p, strict=True))}}
+            for p in probs]  # fmt: skip
+
+
+def test_compare_answers_max_mean_and_flips():
+    same = batch_sweep.compare_answers("x_", _answers((0.6, 0.3, 0.1)), _answers((0.6, 0.3, 0.1)))
+    assert same == {"x_max_diff": 0, "x_mean_diff": 0, "x_flip_share": 0, "x_flips": 0, "x_n": 1}
+    m = batch_sweep.compare_answers(
+        "x_", _answers((0.6, 0.3, 0.1), (0.5, 0.4, 0.1)), _answers((0.58, 0.32, 0.1), (0.4, 0.5, 0.1))
+    )
+    assert m["x_max_diff"] == pytest.approx(0.1)
+    assert m["x_mean_diff"] == pytest.approx((0.02 + 0.02 + 0 + 0.1 + 0.1 + 0) / 6)
+    assert m["x_flips"] == 1 and m["x_flip_share"] == 0.5 and m["x_n"] == 2
+    noul = [{"q": {"type": "noul", "noul": 0.55}}]
+    assert batch_sweep.compare_answers("x_", noul, [{"q": {"type": "noul", "noul": 0.45}}])["x_flips"] == 1
+    with pytest.raises(ValueError, match="keys differ"):
+        batch_sweep.compare_answers("x_", noul, [{"other": {"type": "noul", "noul": 0.5}}])
+    with pytest.raises(TypeError, match="without probabilities"):
+        batch_sweep.answer_probs({"type": "choice", "choice": "a"})
+
+
+def test_answered_in_batches_fills_the_last_batch_and_keeps_order():
+    model = FakeAnswering()
+    reqs = batch_sweep.requests([row(i, state_words=3 + i) for i in range(5)])
+    got = batch_sweep.answered_in_batches(model, reqs, 2)
+    assert model.batch_lens == [2, 2, 2]  # 5 rows: the last batch is row 4 plus row 0 again
+    assert got == [model.decide(s, q) for s, q in reqs]
+    with pytest.raises(TypeError, match="answer_batch"):
+        batch_sweep.answered_in_batches(FakeBatched(), reqs, 2)
+
+
+def test_check_size_override_then_steady_pick_then_largest():
+    assert batch_sweep.check_size({"batch_check_size": 3}, 128, [1, 8]) == 3
+    assert batch_sweep.check_size({"batch_sizes_at": "128:4,1024:2"}, 1024, [1]) == 2
+    assert batch_sweep.check_size({}, 128, [1, 2, 8]) == 8
+
+
+def test_batch_check_passes_when_batched_answers_match(tmp_path, monkeypatch):
+    model = FakeAnswering()
+    m = _run(tmp_path, monkeypatch, model, batch_check=True, batch_check_rows=6).results["batch"]
+    assert next(iter(m)) == "batch_b1_cpu_share"  # the headline stays first
+    assert m["batch_check_pass"] == 1 and m["batch_check_max_diff"] == 0 and m["batch_check_flips"] == 0
+    assert m["batch_check_n"] == 12 and m["batch_check_s16_n"] == 6  # 6 rows x 2 lengths
+    assert m["batch_check_s16_batch"] == 8  # the grid's largest size (no steady pick here)
+    assert m["batch_s16_b8_wall_ms"] > 0  # the sweep still ran
+
+
+def test_batch_check_fails_and_counts_flips_on_a_padding_bug(tmp_path, monkeypatch):
+    m = _run(tmp_path, monkeypatch, FakeAnswering(drift=0.2), batch_check=True, batch_check_rows=6,
+             batch_check_size=4).results["batch"]  # fmt: skip
+    assert m["batch_check_pass"] == 0
+    assert m["batch_check_s16_batch"] == 4
+    assert m["batch_check_max_diff"] == pytest.approx(0.6)  # row 3 of a batch of 4
+    assert 0 < m["batch_check_flips"] < m["batch_check_n"]  # rows 2, 3 of a batch flip; row 0 never does
+
+
+def test_batch_check_halves_a_batch_that_runs_out_of_memory(tmp_path, monkeypatch):
+    m = _run(tmp_path, monkeypatch, FakeAnswering(oom_at=4), batch_check=True, batch_check_rows=6,
+             batch_check_size=8).results["batch"]  # fmt: skip
+    assert m["batch_check_s16_batch"] == 2 and m["batch_check_pass"] == 1
+
+
+def test_batch_check_is_off_by_default(tmp_path, monkeypatch):
+    model = FakeAnswering()
+    m = _run(tmp_path, monkeypatch, model).results["batch"]
+    assert model.batch_lens == [] and not any(k.startswith("batch_check") for k in m)
 
 
 def test_benchmark_rejects_models_without_decide_batch():
