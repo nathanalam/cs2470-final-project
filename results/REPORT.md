@@ -5,7 +5,7 @@ A browsable version with charts is [`report.html`](report.html).
 
 ## Steady state
 
-Method of 2026-11-19: batch size is not a free variable. Each model x GPU pair is compared at its own steady-state batch B*, the smallest batch with GPU kernel time >= 95% of wall time (kernel_busy; values above 1 are trace inflation) that no larger batch beats on decisions/s by 5% or more. TFLOP/s grows with batch size, so it is not the comparison metric. OpenJev (vLLM) has no kernel trace: its steady state is the smallest concurrency with < 5% more questions/s at the next one and nvidia-smi per-GPU utilization >= 95%, a weaker signal (it only says some kernel was running).
+Method of 2026-11-19: batch size is not a free variable. Each model x GPU pair is compared at its own steady-state batch B*, the smallest batch with GPU kernel time >= 95% of wall time (kernel_busy; values above 1 are trace inflation) that no other batch beats on decisions/s by 5% or more (since 2026-12-08 smaller batches count too, so B* is within 5% of the fastest batch). TFLOP/s grows with batch size, so it is not the comparison metric. OpenJev (vLLM) has no kernel trace: its steady state is the smallest concurrency with < 5% more questions/s at the next one and nvidia-smi per-GPU utilization >= 95%, a weaker signal (it only says some kernel was running).
 
 ### Findings
 
@@ -13,7 +13,7 @@ From the records of 2026-11-09 to 2026-11-19.
 
 - **OpenJev reaches steady state at concurrency 8 on every big GPU.** Per-GPU utilization goes from 64-70% at concurrency 1 (93% on the A100) to 98-99.7% at 8, and questions/s rises by at most 3.5% beyond that while mean latency doubles with each step. At concurrency 8 it answers **2.22 q/s on the A100 80GB PCIe, 6.77 on the H100, 7.03 on the H200 and 12.60 on the B200**, with accuracy 78.6-78.9% on all four (1,000 questions each).
 - **H200 = H100 + 4%, B200 = 1.86x H100.** The H200 has the H100's compute and 1.4x its memory bandwidth, so near-equal throughput at full utilization says OpenJev on full JEVal states is not memory-bandwidth-bound: prefill compute sets the speed.
-- **Few batch series reach B\*.** Of the batch models, only Qwen3-8B, Kev-4B and the two 9B models reach kernel_busy >= 0.95 at a batch that has stopped gaining throughput: Qwen3-8B (B\* 4 on H100 and H200, 1 on the A100), Kev-4B on the L4 (B\* 8 at 128 tokens) and the A100 (16), and the 9B models on the L4 (B\* 2-4 at 128 tokens, 1 at 1024). Laya never reaches 95% in any mode on any GPU (best 0.92, on the L4): its throughput levels off while the GPU still idles between kernels.
+- **Few batch series reach B\*.** Of the batch models, only Qwen3-8B, Kev-4B and the two 9B models reach kernel_busy >= 0.95 at a batch that has stopped gaining throughput: Qwen3-8B (B\* 4 on H100 and H200 at 128 tokens, 1 on the A100), Kev-4B on the L4 (B\* 8 at 128 tokens) and the A100 (16), and the 9B models on the L4 (B\* 2 for JevK5-9B at 128 tokens, 1 at 1024). Under the 2026-12-08 rule (below), Qwen3-8B at 1024 tokens on the H100, H200 and B200, and Qwen3-8B and Qwen3.5-9B on the L4 at 128 tokens, are plateau picks: their fastest batch is just under 0.95 busy. Laya never reaches 95% in any mode on any GPU (best 0.92, on the L4): its throughput levels off while the GPU still idles between kernels.
 - **LFM2-8B-A1B is held back by host prep, not the GPU.** With inline prep it levels off at kernel_busy 0.87 (H100, H200) to 0.92-0.93 (B200, A100). Pretokenized on the H100, the same model reaches **0.97 at B\* = 32 (128 tokens, 120 decisions/s) and 0.98 at B\* = 16 (1024 tokens, 49/s)**, 10-17% more throughput than inline's plateau. Forcing the eager expert loop instead of grouped_mm costs more than prep does: kernel_busy 0.66-0.71 at B = 64 and still rising, so its B\* lies past the largest batch run.
 - **On the L4 every candidate saturates the GPU at small batches**, so the choice is about accuracy. Kev-4B (fused + graphs) is both the most accurate (70.9%) and the fastest candidate at 128 tokens (15 decisions/s at B\* = 8; LFM2 13, the 9B models 5-6). d1-3B is next (65.3%) but has no batched path. Qwen3.5-9B and JevK5-9B score 56.6% with 49 of 200 invalid (75.0% on the answered rows, approximate); they also run out of memory at B = 64 (128 tokens) and B = 32 (1024 tokens). LFM2 is least accurate (42.9%, ECE 0.315) and just misses B\* (kernel_busy 0.947 at B = 4).
 
@@ -26,7 +26,7 @@ From the records of 2026-11-09 to 2026-11-19.
 
 ### B\* per model x GPU (records to 2026-11-22)
 
-B\* at 128 / 1024 tokens; "none (x)" = no batch reaches kernel_busy 0.95 without a larger one beating it by 5%, x = best kernel_busy. Inline prep unless noted.
+B\* at 128 / 1024 tokens under the rule of 2026-11-19 (only larger batches could beat a pick); "none (x)" = no batch reaches kernel_busy 0.95 without a larger one beating it by 5%, x = best kernel_busy. Inline prep unless noted. The current table, under the 2026-12-08 rule, is in `docs/steady_state_batch.md`.
 
 - **lfm2-8b-a1b**, overlapped prep: A100 PCIe 32 / 32 · H100 32 / 16 · H200 32 / 8 · B200 32 / 16. L4 (inline): none (0.95) / none (0.94), OOM at 32-64 (1024 tokens).
 - **qwen3-8b**: L4 4 / 1 · A100 SXM4 1 / 1 · H100 4 / 4 · H200 4 / 4 · B200 none (0.97, still gaining) / 4.
@@ -55,9 +55,11 @@ length:
 - **The best batch shrinks to 1.** B = 1 is the fastest batch in 11 of 12 series. A padded batch runs 10-21%
   slower per decision at 4k, 16-33% at 8k and 28-53% at 16k (LFM2 on the H100 at 4k: within 3%), most likely a
   masked-attention kernel (untraced).
-- **The B\* rule picks a slower batch in 5 of 12 series.** It never compares against smaller batches, so where
-  B = 1 is just under 0.95 busy it picks a larger batch 17-33% slower. The long-state table rows record the rule
-  as it stands; changing the rule is a method decision.
+- **The B\* rule now also compares against smaller batches (2026-12-08).** The old rule only checked larger
+  ones, so where B = 1 was just under 0.95 busy it picked a larger batch 17-33% slower (five long-state picks).
+  A pick must now be within 5% of the fastest batch. That changed ten table entries, all to B = 1 or 2, most of
+  them now plateau picks: qwen3-8b at 1024 tokens on the H100, H200 and B200 (4 → 1); qwen3-8b and qwen35-9b on
+  the L4 at 128 (4 → 2); and the five long-state picks.
 
 ### Best model per GPU
 
@@ -69,7 +71,7 @@ JEVal accuracy counts invalid answers as wrong; accuracy on valid = correct / (N
 | L4 | d1-3b.eager | Modal | 200 | 65.3% | 6 | 67.3% | 0.089 | 4.71 (1) | no steady-state batch: the d1 backend answers one request at a time |  | 20261115-050855-14a8989d |
 | L4 | d1-3b.compiled | Modal | 200 | 65.3% | 6 | 67.3% | 0.066 | 5.42 (1) | no steady-state batch: the d1 backend answers one request at a time |  | 20261115-051056-49f70721 |
 | L4 | kev-4b.qwen3 | cluster | 200 | 58.7% | 6 | 60.5% | 0.132 | 1.67 (8) | 13 dec/s at plateau B=1 (B* not reached) (128 tok, eager experts); 4 dec/s at B*=1 (1024 tok, eager experts) |  | 20261030-145138-ad478289 |
-| L4 | qwen35-9b.zeroshot | Modal | 200 | 56.6% | 49 | 75.0% | 0.103 | 3.85 (1) | 5 dec/s at B*=4 (128 tok); 2 dec/s at B*=1 (1024 tok) | invalid: rows over the 16-option cap (semif_max_options = 16) | 20261119-233559-e3dd784d |
+| L4 | qwen35-9b.zeroshot | Modal | 200 | 56.6% | 49 | 75.0% | 0.103 | 3.85 (1) | 5 dec/s at plateau B=2 (B* not reached) (128 tok); 2 dec/s at B*=1 (1024 tok) | invalid: rows over the 16-option cap (semif_max_options = 16) | 20261119-233559-e3dd784d |
 | L4 | jevk5-9b | Modal | 200 | 56.6% | 49 | 75.0% | 0.075 | 3.87 (1) | 6 dec/s at B*=2 (128 tok); 2 dec/s at B*=1 (1024 tok) | invalid: rows over the 16-option cap (semif_max_options = 16) | 20261119-233803-c9ba8963 |
 | L4 | lfm2-8b-a1b.zeroshot | Modal | 200 | 42.9% | 49 | 56.8% | 0.315 | 8.25 (1) | 13 dec/s at plateau B=2 (B* not reached) (128 tok); 5 dec/s at plateau B=1 (B* not reached) (1024 tok) | invalid: rows over the 16-option cap (semif_max_options = 16) | 20261119-233423-dc1311d8 |
 | L4 | lfm25-vl-3b.zeroshot | Modal | 200 | 40.8% | 49 | 54.1% | 0.304 | 10.69 (1) | no batch record | invalid: rows over the 16-option cap (semif_max_options = 16) | 20261120-141038-47e8326c |
@@ -93,9 +95,9 @@ JEVal accuracy counts invalid answers as wrong; accuracy on valid = correct / (N
 | Laya (compile + graphs) | L4 (Modal) | inline | not reached (plateau B=16) | 0.87 (B=64) | 98 (plateau) | not reached (plateau B=16) | 0.77 (B=32) | 63 (plateau) | none |
 | Kev-4B (fused + graphs) | L4 (Modal) | inline | 8 | 1.08 (B=1) | 15 | 1 | 1.00 (B=1) | 4 | none |
 | Kev-4B (eager experts) | L4 (Modal) | inline | not reached (plateau B=1) | 0.86 (B=1) | 13 (plateau) | 1 | 1.09 (B=1) | 4 | none |
-| Qwen3-8B (eager) | L4 (Modal) | inline | 4 | 1.18 (B=1) | 5 | 1 | 1.07 (B=1) | 2 | B=32,64 at 1024 |
+| Qwen3-8B (eager) | L4 (Modal) | inline | not reached (plateau B=2) | 1.18 (B=1) | 6 (plateau) | 1 | 1.07 (B=1) | 2 | B=32,64 at 1024 |
 | Qwen3-8B (eager experts) | L4 (Modal) | inline | – | – | – | – | – | – | none |
-| Qwen3.5-9B | L4 (Modal) | inline | 4 | 1.18 (B=1) | 5 | 1 | 1.05 (B=1) | 2 | B=64 at 128; B=32,64 at 1024 |
+| Qwen3.5-9B | L4 (Modal) | inline | not reached (plateau B=2) | 1.18 (B=1) | 5 (plateau) | 1 | 1.05 (B=1) | 2 | B=64 at 128; B=32,64 at 1024 |
 | JevK5-9B | L4 (Modal) | inline | 2 | 1.18 (B=1) | 6 | 1 | 1.06 (B=1) | 2 | B=64 at 128; B=32,64 at 1024 |
 | olmoe-1b-7b.zeroshot | L4 (Modal) | inline | not reached (plateau B=2) | 0.93 (B=8) | 14 (plateau) | 1 | 0.98 (B=2) | 6 | B=32,64 at 1024 |
 | granite4-h-tiny.zeroshot | L4 (Modal) | inline | 1 | 1.17 (B=1) | 0 | – | – | – | B=2,4,8,16,32,64 at 128 |
@@ -117,7 +119,7 @@ JEVal accuracy counts invalid answers as wrong; accuracy on valid = correct / (N
 | Laya (torch.compile) | H100 80GB HBM3 (Modal) | inline | not reached (plateau B=64) | 0.47 (B=64) | 656 (plateau) | not reached (plateau B=32) | 0.32 (B=32) | 317 (plateau) | none |
 | Laya (compile + graphs) | H100 80GB HBM3 (Modal) | inline | not reached (plateau B=64) | 0.50 (B=64) | 660 (plateau) | not reached (plateau B=32) | 0.37 (B=1) | 305 (plateau) | none |
 | Kev-4B (fused + graphs) | H100 80GB HBM3 (Modal) | inline | not reached (plateau B=16) | 0.89 (B=1) | 125 (plateau) | not reached (plateau B=2) | 0.27 (B=1) | 10 (plateau) | none |
-| Qwen3-8B (eager) | H100 80GB HBM3 (Modal) | inline | 4 | 0.96 (B=64) | 46 | 4 | 0.97 (B=8) | 18 | none |
+| Qwen3-8B (eager) | H100 80GB HBM3 (Modal) | inline | 4 | 0.96 (B=64) | 46 | not reached (plateau B=1) | 0.97 (B=8) | 19 (plateau) | none |
 | Qwen3-8B (eager experts) | H100 80GB HBM3 (Modal) | inline | – | – | – | – | – | – | none |
 | LFM2-8B-A1B (inline) | H200 (Modal) | inline | not reached (plateau B=32) | 0.87 (B=32) | 117 (plateau) | not reached (plateau B=16) | 0.87 (B=64) | 46 (plateau) | none |
 | LFM2-8B-A1B (overlapped) | H200 (Modal) | overlapped | 32 | 0.98 (B=32) | 132 | 8 | 0.99 (B=64) | 52 | none |
@@ -126,7 +128,7 @@ JEVal accuracy counts invalid answers as wrong; accuracy on valid = correct / (N
 | Laya (torch.compile) | H200 (Modal) | inline | not reached (plateau B=32) | 0.48 (B=32) | 681 (plateau) | not reached (plateau B=32) | 0.32 (B=16) | 335 (plateau) | none |
 | Laya (compile + graphs) | H200 (Modal) | inline | not reached (plateau B=32) | 0.50 (B=32) | 686 (plateau) | not reached (plateau B=32) | 0.35 (B=1) | 337 (plateau) | none |
 | Kev-4B (fused + graphs) | H200 (Modal) | inline | not reached (plateau B=16) | 0.90 (B=1) | 134 (plateau) | not reached (plateau B=2) | 0.32 (B=1) | 13 (plateau) | none |
-| Qwen3-8B (eager) | H200 (Modal) | inline | 4 | 0.97 (B=8) | 49 | 4 | 0.97 (B=8) | 18 | none |
+| Qwen3-8B (eager) | H200 (Modal) | inline | 4 | 0.97 (B=8) | 49 | not reached (plateau B=1) | 0.97 (B=8) | 21 (plateau) | none |
 | LFM2-8B-A1B (inline) | B200 (Modal) | inline | not reached (plateau B=32) | 0.92 (B=32) | 157 (plateau) | not reached (plateau B=16) | 0.94 (B=4) | 60 (plateau) | none |
 | LFM2-8B-A1B (overlapped) | B200 (Modal) | overlapped | 32 | 1.00 (B=32) | 167 | 16 | 1.02 (B=64) | 65 | none |
 | Laya (eager) | B200 (Modal) | inline | not reached (plateau B=32) | 0.65 (B=32) | 566 (plateau) | not reached (plateau B=16) | 0.45 (B=32) | 290 (plateau) | none |
@@ -134,7 +136,7 @@ JEVal accuracy counts invalid answers as wrong; accuracy on valid = correct / (N
 | Laya (torch.compile) | B200 (Modal) | inline | not reached (plateau B=64) | 0.39 (B=16) | 974 (plateau) | not reached (plateau B=16) | 0.25 (B=16) | 400 (plateau) | none |
 | Laya (compile + graphs) | B200 (Modal) | inline | not reached (plateau B=32) | 0.41 (B=32) | 948 (plateau) | not reached (plateau B=32) | 0.37 (B=1) | 451 (plateau) | none |
 | Kev-4B (fused + graphs) | B200 (Modal) | inline | not reached (plateau B=16) | 0.96 (B=1) | 178 (plateau) | not reached (plateau B=8) | 0.26 (B=1) | 14 (plateau) | none |
-| Qwen3-8B (eager) | B200 (Modal) | inline | not reached (plateau B=64) | 0.96 (B=8) | 77 (plateau) | 4 | 1.04 (B=8) | 23 | none |
+| Qwen3-8B (eager) | B200 (Modal) | inline | not reached (plateau B=64) | 0.96 (B=8) | 77 (plateau) | not reached (plateau B=1) | 1.04 (B=8) | 30 (plateau) | none |
 
 ### OpenJev: throughput, utilization and latency vs concurrency
 
@@ -188,8 +190,8 @@ Inline prep tokenizes and builds the batch inside the timed wall; pretokenized d
 | L4 (Modal) | Laya (compile + graphs) | 0.59 | 0.54 | 0.47 | 0.67 | 0.84 | 0.86 | 0.87 | – | – | not reached (plateau B=16) |
 | L4 (Modal) | Kev-4B (fused + graphs) | 1.08 | 0.96 | 1.00 | 0.99 | 0.96 | 0.97 | 0.96 | – | – | 8 |
 | L4 (Modal) | Kev-4B (eager experts) | 0.86 | 0.64 | 0.69 | 0.65 | 0.63 | 0.63 | 0.64 | – | – | not reached (plateau B=1) |
-| L4 (Modal) | Qwen3-8B (eager) | 1.18 | 0.92 | 1.03 | 1.02 | 0.99 | 0.99 | 0.99 | – | – | 4 |
-| L4 (Modal) | Qwen3.5-9B | 1.18 | 0.92 | 1.05 | 1.02 | 0.98 | 0.99 | OOM | – | – | 4 |
+| L4 (Modal) | Qwen3-8B (eager) | 1.18 | 0.92 | 1.03 | 1.02 | 0.99 | 0.99 | 0.99 | – | – | not reached (plateau B=2) |
+| L4 (Modal) | Qwen3.5-9B | 1.18 | 0.92 | 1.05 | 1.02 | 0.98 | 0.99 | OOM | – | – | not reached (plateau B=2) |
 | L4 (Modal) | JevK5-9B | 1.18 | 0.95 | 1.05 | 1.02 | 0.99 | 0.99 | OOM | – | – | 2 |
 | L4 (Modal) | olmoe-1b-7b.zeroshot | 0.70 | 0.78 | 0.92 | 0.93 | 0.90 | 0.90 | 0.90 | – | – | not reached (plateau B=2) |
 | L4 (Modal) | granite4-h-tiny.zeroshot | 1.17 | OOM | OOM | OOM | OOM | OOM | OOM | – | – | 1 |
@@ -263,7 +265,7 @@ Inline prep tokenizes and builds the batch inside the timed wall; pretokenized d
 | H100 80GB HBM3 (Modal) | Laya (torch.compile) | 0.06 | 0.12 | 0.16 | 0.21 | 0.26 | 0.32 | 0.32 | – | – | not reached (plateau B=32) |
 | H100 80GB HBM3 (Modal) | Laya (compile + graphs) | 0.37 | 0.35 | 0.31 | 0.27 | 0.28 | 0.32 | 0.32 | – | – | not reached (plateau B=32) |
 | H100 80GB HBM3 (Modal) | Kev-4B (fused + graphs) | 0.27 | 0.26 | 0.25 | 0.25 | 0.25 | 0.25 | 0.26 | – | – | not reached (plateau B=2) |
-| H100 80GB HBM3 (Modal) | Qwen3-8B (eager) | 0.85 | 0.87 | 0.96 | 0.97 | 0.94 | 0.95 | 0.96 | – | – | 4 |
+| H100 80GB HBM3 (Modal) | Qwen3-8B (eager) | 0.85 | 0.87 | 0.96 | 0.97 | 0.94 | 0.95 | 0.96 | – | – | not reached (plateau B=1) |
 | H200 (Modal) | LFM2-8B-A1B (inline) | 0.61 | 0.82 | 0.84 | 0.83 | 0.84 | 0.85 | 0.87 | 0.85 | 0.86 | not reached (plateau B=16) |
 | H200 (Modal) | LFM2-8B-A1B (overlapped) | 0.66 | 0.89 | 0.95 | 0.95 | 0.96 | 0.97 | 0.99 | – | – | 8 |
 | H200 (Modal) | Laya (eager) | 0.20 | 0.24 | 0.34 | 0.48 | 0.49 | 0.50 | 0.48 | – | – | not reached (plateau B=32) |
@@ -271,7 +273,7 @@ Inline prep tokenizes and builds the batch inside the timed wall; pretokenized d
 | H200 (Modal) | Laya (torch.compile) | 0.12 | 0.20 | 0.23 | 0.29 | 0.32 | 0.32 | 0.28 | – | – | not reached (plateau B=32) |
 | H200 (Modal) | Laya (compile + graphs) | 0.35 | 0.35 | 0.30 | 0.29 | 0.31 | 0.33 | 0.33 | – | – | not reached (plateau B=32) |
 | H200 (Modal) | Kev-4B (fused + graphs) | 0.32 | 0.30 | 0.30 | 0.30 | 0.29 | 0.28 | 0.30 | – | – | not reached (plateau B=2) |
-| H200 (Modal) | Qwen3-8B (eager) | 0.92 | 0.86 | 0.96 | 0.97 | 0.94 | 0.95 | 0.95 | – | – | 4 |
+| H200 (Modal) | Qwen3-8B (eager) | 0.92 | 0.86 | 0.96 | 0.97 | 0.94 | 0.95 | 0.95 | – | – | not reached (plateau B=1) |
 | B200 (Modal) | LFM2-8B-A1B (inline) | 0.88 | 0.91 | 0.94 | 0.92 | 0.89 | 0.90 | 0.93 | 0.90 | 0.91 | not reached (plateau B=16) |
 | B200 (Modal) | LFM2-8B-A1B (overlapped) | 0.70 | 0.94 | 1.01 | 0.99 | 0.98 | 0.98 | 1.02 | – | – | 16 |
 | B200 (Modal) | Laya (eager) | 0.22 | 0.24 | 0.30 | 0.38 | 0.44 | 0.45 | 0.44 | – | – | not reached (plateau B=16) |
@@ -279,7 +281,7 @@ Inline prep tokenizes and builds the batch inside the timed wall; pretokenized d
 | B200 (Modal) | Laya (torch.compile) | 0.15 | 0.17 | 0.20 | 0.23 | 0.25 | 0.23 | 0.20 | – | – | not reached (plateau B=16) |
 | B200 (Modal) | Laya (compile + graphs) | 0.37 | 0.34 | 0.27 | 0.22 | 0.25 | 0.26 | 0.26 | – | – | not reached (plateau B=32) |
 | B200 (Modal) | Kev-4B (fused + graphs) | 0.26 | 0.24 | 0.22 | 0.23 | 0.23 | 0.24 | 0.23 | – | – | not reached (plateau B=8) |
-| B200 (Modal) | Qwen3-8B (eager) | 0.86 | 0.83 | 0.99 | 1.04 | 0.88 | 0.95 | 0.94 | – | – | 4 |
+| B200 (Modal) | Qwen3-8B (eager) | 0.86 | 0.83 | 0.99 | 1.04 | 0.88 | 0.95 | 0.94 | – | – | not reached (plateau B=1) |
 
 ## batch
 
