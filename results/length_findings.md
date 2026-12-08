@@ -38,7 +38,9 @@ What changes with length is not the bound but the best batch: **at 4k-16k tokens
 ## The numbers
 
 Columns:
-- **B\*:** what the rule gives (smallest batch >= 95% kernel-busy that no larger batch beats by 5%).
+- **B\*:** the steady-state rule as of 2026-12-08: the smallest batch >= 95% kernel-busy that no other batch,
+  larger or smaller, beats by 5%. "plateau B" = no batch qualifies, and B is the smallest within 5% of the
+  fastest.
 - **Best B:** the fastest batch.
 - **Modeled I:** FLOP/byte at B = 1 against compulsory traffic only (`s1.flops`). Bytes are a lower bound, so
   this overstates real DRAM intensity: ncu measures qwen3-8b at 128 tokens at ~377 FLOP/byte on the H100 and
@@ -53,18 +55,18 @@ Columns:
 | qwen3-8b | L4 | 4,096 | 1 | 1 | 0.99 | 0.61 | 2,710 | 41 | 3,774 | 47 | 8 |
 | qwen3-8b | L4 | 8,192 | 1 | 1 | 1.01 | 0.30 | 2,559 | 42 | 6,961 | 54 | 4 |
 | qwen3-8b | L4 | 16,384 | 1 | 1 | 1.00 | 0.14 | 2,310 | 44 | 12,677 | 52 | 2 |
-| qwen3-8b | H100 | 1,024 | 4 | 1 | 0.86 | 18.8 | 24,488 | 350 | 1,168 | 32 | 64+ |
-| qwen3-8b | H100 | 4,096 | 4 | 1 | 0.93 | 6.33 | 27,965 | 425 | 3,774 | 30 | 16+ |
-| qwen3-8b | H100 | 8,192 | 2 | 1 | 0.948 | 3.14 | 26,958 | 443 | 6,961 | 34 | 16+ |
+| qwen3-8b | H100 | 1,024 | plateau 1 | 1 | 0.86 | 18.8 | 24,488 | 350 | 1,168 | 32 | 64+ |
+| qwen3-8b | H100 | 4,096 | plateau 1 | 1 | 0.93 | 6.33 | 27,965 | 425 | 3,774 | 30 | 16+ |
+| qwen3-8b | H100 | 8,192 | plateau 1 | 1 | 0.948 | 3.14 | 26,958 | 443 | 6,961 | 34 | 16+ |
 | qwen3-8b | H100 | 16,384 | 1 | 1 | 0.96 | 1.43 | 24,332 | 460 | 12,677 | 40 | 16+ |
 | lfm2-8b-a1b | L4 | 1,024 (inline) | plateau 1 | 2 | 0.94 | 5.61 | 8,012 | 23 | 224 | 53 | 16 |
 | lfm2-8b-a1b | L4 | 4,096 | plateau 1 | 1 | 0.92 | 1.92 | 8,534 | 25 | 746 | 41 | 4 |
 | lfm2-8b-a1b | L4 | 8,192 | plateau 1 | 1 | 0.92 | 0.94 | 8,113 | 25 | 1,435 | 56 | 4 |
-| lfm2-8b-a1b | L4 | 16,384 | 2 | 1 | 0.93 | 0.48 | 8,150 | 27 | 2,762 | 58 | 2 |
+| lfm2-8b-a1b | L4 | 16,384 | plateau 1 | 1 | 0.93 | 0.48 | 8,150 | 27 | 2,762 | 58 | 2 |
 | lfm2-8b-a1b | H100 | 1,024 | 16 | 32 | 0.80 | 50.1 | 80,004 | 231 | 224 | 32 | 64+ |
 | lfm2-8b-a1b | H100 | 4,096 | 16 | 16 | 0.90 | 15.9 | 76,241 | 226 | 746 | 37 | 32+ |
-| lfm2-8b-a1b | H100 | 8,192 | 8 | 1 | 0.93 | 8.69 | 75,035 | 230 | 1,435 | 47 | 32+ |
-| lfm2-8b-a1b | H100 | 16,384 | 2 | 1 | 0.948 | 4.46 | 75,751 | 247 | 2,762 | 51 | 16 |
+| lfm2-8b-a1b | H100 | 8,192 | plateau 1 | 1 | 0.93 | 8.69 | 75,035 | 230 | 1,435 | 47 | 32+ |
+| lfm2-8b-a1b | H100 | 16,384 | plateau 1 | 1 | 0.948 | 4.46 | 75,751 | 247 | 2,762 | 51 | 16 |
 
 "+" = the largest batch in that sweep ran; the limit is higher. The mem-ctl % of the 1,024-token rows is pooled
 over that record's 128- and 1,024-token sweep.
@@ -161,11 +163,11 @@ At the best batch:
     the math backend is not involved.
   - The kernel names are not in the records. One nsys or `batch_trace` run at 16k, B = 1 vs B = 2, would confirm
     it.
-- **The steady-state rule picks a slower batch in 5 of 12 series.** The rule only asks that no *larger* batch be
-  5% faster. Where B = 1 is just under 0.95 kernel-busy (0.93-0.948), the rule moves to a larger batch even
-  though it is slower:
+- **The steady-state rule was changed because of this (2026-12-08, approved by the user).** The earlier rule
+  only asked that no *larger* batch be 5% faster. Where B = 1 was just under 0.95 kernel-busy (0.93-0.948), it
+  moved to a larger batch even though that was slower:
 
-  | Model, GPU, length | Rule's pick | B = 1 is faster by |
+  | Model, GPU, length | Old pick | B = 1 is faster by |
   |---|---|---|
   | qwen3-8b, H100, 4k | B\* = 4 | 21% |
   | qwen3-8b, H100, 8k | B\* = 2 | 49% |
@@ -173,11 +175,15 @@ At the best batch:
   | LFM2, H100, 16k | B\* = 2 | 39% |
   | LFM2, L4, 16k | B\* = 2 | 44% |
 
-  - The same happens at 1,024 tokens on the H100 for qwen3-8b: B\* = 4 is 7% slower than B = 1.
-  - The table (`src/s1/steady_state.py`, `_LONG`) records what the rule gives, as its test requires, and
-    `LONG_NOTES` flags these five.
-  - **Proposed fix to the rule (not made):** "smallest batch that is >= 95% busy *and* within 5% of the fastest
-    batch at any size". Changing it changes existing entries, so it is a method decision for the paper.
+  - **The new rule:** the pick must also be within 5% of the fastest batch at any size (`report_steady.steady`;
+    `vl_batch` uses the same rule). All five now pick a plateau at B = 1: the fastest batch, at 0.93-0.948
+    busy.
+  - **It also changes five short-state entries** where B = 1 or 2 was faster than the old pick:
+    - qwen3-8b at 1,024 tokens on the H100, H200 and B200: 4 → plateau 1;
+    - qwen3-8b and qwen35-9b on the L4 at 128 tokens: 4 → plateau 2.
+    - Ten entries changed in all; `docs/steady_state_batch.md` has the table.
+  - **The cost:** several pairs no longer "reach" steady state. Their fastest batch leaves the GPU 5-8% idle, and
+    the table says so instead of quoting a slower batch as steady.
 - **Memory caps the batch on the L4.** With 16-17 GB of weights on a 22 GB card:
   - qwen3-8b fits B = 8 at 4k, 4 at 8k and 2 at 16k;
   - LFM2 fits 4, 4 and 2.
