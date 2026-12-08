@@ -350,7 +350,8 @@ def _md_batch(recs: Sequence[RunRecord]) -> list[str]:
 STEADY_NOTE = (
     "Method of 2026-11-19: batch size is not a free variable. Each model x GPU pair is compared at its "
     "own steady-state batch B*, the smallest batch with GPU kernel time >= 95% of wall time (kernel_busy; "
-    "values above 1 are trace inflation) that no larger batch beats on decisions/s by 5% or more. TFLOP/s "
+    "values above 1 are trace inflation) that no other batch beats on decisions/s by 5% or more (since "
+    "2026-12-08 smaller batches count too, so B* is within 5% of the fastest batch). TFLOP/s "
     "grows with batch size, so it is not the comparison metric. OpenJev (vLLM) has no kernel trace: its "
     "steady state is the smallest concurrency with < 5% more questions/s at the next one and nvidia-smi "
     "per-GPU utilization >= 95%, a weaker signal (it only says some kernel was running)."
