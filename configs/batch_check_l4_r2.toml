@@ -1,0 +1,52 @@
+# Experiment 1, rerun 2 (2026-12-08): configs/batch_check_l4.toml again, with one change. Rerun 1 found
+# answers changing when batched: max |dp| lfm2 0.43, qwen35 0.046, jevk5 0.024, qwen3-8b 0.24. Code reading
+# (transformers 5.17): LFM2's short-conv layers zero the left-pad positions before the conv and conv_bias is
+# false, so the conv sees the same zeros as at batch 1; Gated DeltaNet masks its padding too. What differed:
+# semif passed no position_ids, so a left-padded row's tokens sat at positions pad..pad+n-1, not 0..n-1.
+# semif_pad_positions = true (now the default) passes position ids that start at 0 on each row's first real
+# token. RoPE is relative, so this is exact in math but not in bf16. The check now also splits rows by
+# padding (batch_check_s128_{un,}padded_*: rows that were the longest of their batch carry no padding, so any
+# diff left there is the batch shape's kernels) and notes the 8 worst rows with their pad counts.
+# Estimate as rerun 1 (which ran ~15 min): ~$0.5.
+#   uv run --group modal s1 submit configs/batch_check_l4_r2.toml
+benchmarks = ["batch"]
+
+[launch]
+orchestrator = "modal"
+gpu = "L4"
+gpus = 1
+cpus = 8
+mem = "28G"
+time = "01:30:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+require_gpu = "L4"
+dtype = "bfloat16"
+measure_ceilings = true
+max_prompt_tokens = 16384
+semif_max_options = 16
+
+[params]
+batch_check = true
+batch_check_rows = 128
+batch_check_tol = 0.03
+semif_pad_positions = true
+batch_seed = 0
+batch_pool = 64
+batch_min_decisions = 32
+batch_min_batches = 4
+batch_trace = 2
+batch_warmup = 8
+batch_max_options = 16
+batch_max_question_tokens = 512
+batch_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"
+
+[sweep]
+model = ["lfm2-8b-a1b.zeroshot", "qwen35-9b.zeroshot", "jevk5-9b", "qwen3-8b.zeroshot"]
+
+[grid]
+batch_state_tokens = [128]
+batch_sizes = ["steady"]

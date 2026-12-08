@@ -496,6 +496,55 @@ def test_batch_check_halves_a_batch_that_runs_out_of_memory(tmp_path, monkeypatc
     assert m["batch_check_s16_batch"] == 2 and m["batch_check_pass"] == 1
 
 
+def test_pads_follow_the_batches_answered_in_batches_forms():
+    # batches of 2: [10, 7], [4, 9], [6, 10 (row 0 again)]
+    assert batch_sweep.pads([10, 7, 4, 9, 6], 2) == [0, 3, 5, 0, 4]
+
+
+def test_padding_split_separates_rows_that_were_the_longest_of_their_batch():
+    rows = [(0.01, False), (0.2, True), (0.3, True), (0.02, False)]
+    m = batch_sweep.padding_split("x_", rows, [0, 3, 5, 0])
+    assert m["x_unpadded_n"] == 2 and m["x_unpadded_max_diff"] == 0.02 and m["x_unpadded_flips"] == 0
+    assert m["x_padded_n"] == 2 and m["x_padded_max_diff"] == 0.3 and m["x_padded_flips"] == 2
+    assert m["x_pad_corr"] > 0.9
+
+
+class FakePadded(FakeAnswering):
+    """Rows of prompt lengths 10, 11, 12, 10, ...; the batched answers drift with each row's padding (a
+    position bug), so the longest row of a batch matches batch 1."""
+
+    def __init__(self):
+        super().__init__()
+        self.lens: dict[int, int] = {}
+
+    def prompt_tokens(self, state, questions):
+        return [self.lens.setdefault(id(questions), 10 + len(self.lens) % 3)] * len(questions)
+
+    @override
+    def answer_batch(self, requests):
+        own = [self.prompt_tokens(s, q)[0] for s, q in requests]
+        out = []
+        for (s, q), n in zip(requests, own, strict=True):
+            ((key, a),) = EchoModel().decide(s, q).items()
+            d = 0.01 * (max(own) - n)
+            probs = list(a["probabilities"])
+            a = {**a, "probabilities": {o: p - d if o == probs[0] else p + d / (len(probs) - 1)
+                                        for o, p in a["probabilities"].items()}}  # fmt: skip
+            out.append({key: a})
+        self.batch_lens.append(len(requests))
+        return out
+
+
+def test_batch_check_splits_padded_rows_and_names_the_worst(tmp_path, monkeypatch):
+    rec = _run(tmp_path, monkeypatch, FakePadded(), batch_check=True, batch_check_rows=6, batch_check_size=3)
+    m = rec.results["batch"]
+    assert m["batch_check_s16_unpadded_max_diff"] == 0  # the longest row of each batch matches batch 1
+    assert m["batch_check_s16_unpadded_n"] == 2 and m["batch_check_s16_padded_n"] == 4
+    assert m["batch_check_s16_padded_max_diff"] == pytest.approx(0.02)
+    assert m["batch_check_s16_pad_corr"] == pytest.approx(1.0)
+    assert "pad=" in str(rec.meta["batch_check_s64_worst"])
+
+
 def test_batch_check_is_off_by_default(tmp_path, monkeypatch):
     model = FakeAnswering()
     m = _run(tmp_path, monkeypatch, model).results["batch"]

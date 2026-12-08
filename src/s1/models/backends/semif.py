@@ -35,6 +35,9 @@ Settings (all optional):
     semif_experts_implementation  MoE expert dispatch passed to from_pretrained (eager, grouped_mm, ...)
                        default "" = transformers' choice (grouped_mm when the GPU supports it); recorded
                        as env_experts_implementation
+    semif_pad_positions  give left-padded batch rows position ids that start at 0 on their first real token
+                       (as at batch 1), not at the pad count (transformers' default)    default true
+                       (false for lfm2_vl, whose forward builds its own 3D positions)
     dtype, require_gpu see backends/gpu.py
 """
 
@@ -137,6 +140,12 @@ def answer(row: Row, scores: Sequence[float]) -> dict[str, object]:
     return score_answer(scores)
 
 
+def left_padded_positions(lengths: Sequence[int], width: int) -> list[list[int]]:
+    """Position ids for left-padded rows of these lengths: 0 on each row's first real token, as at batch 1
+    (pads get 0; the mask hides them)."""
+    return [[0] * (width - n) + list(range(n)) for n in lengths]
+
+
 def batch_answers(
     requests: Sequence[tuple[str, Mapping[str, object]]],
     letter_logits: Sequence[Sequence[float]],
@@ -165,6 +174,7 @@ class Prepared:
 
     ids: torch.Tensor
     mask: torch.Tensor
+    positions: torch.Tensor | None
     decisions: int
     real_tokens: int
 
@@ -186,6 +196,7 @@ class SemIf:
     lock: threading.Lock = field(default_factory=threading.Lock)
     recorder: profiling.ForwardRecorder | None = None
     last_letter_logits: torch.Tensor | None = None  # run_batch's output (tests compare batched with batch 1)
+    pad_positions: bool = True
 
     def encode(self, text: str) -> list[int]:
         return list(self.tokenizer.encode(text, add_special_tokens=False))  # ty: ignore[unresolved-attribute]
@@ -195,11 +206,16 @@ class SemIf:
             raise ValueError(f"{len(ids)} prompt tokens, over max_prompt_tokens={self.max_tokens}")
         return ids
 
-    def _pad(self, rows: list[list[int]]) -> tuple[torch.Tensor, torch.Tensor]:
-        """A left-padded batch of prompts as host tensors (ids, mask), pinned when the model is on CUDA."""
+    def _pad(self, rows: list[list[int]]) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        """A left-padded batch of prompts as host tensors (ids, mask, position ids), pinned when the model is
+        on CUDA. Position ids are None when no row is padded (batch 1: transformers' default arange is
+        the same) or with pad_positions off."""
         import torch  # noqa: PLC0415
 
         width = max(len(r) for r in rows)
+        positions = None
+        if self.pad_positions and any(len(r) < width for r in rows):
+            positions = torch.tensor(left_padded_positions([len(r) for r in rows], width), dtype=torch.long)
         pad = self.tokenizer.pad_token_id  # ty: ignore[unresolved-attribute]
         ids = torch.full((len(rows), width), pad, dtype=torch.long)
         mask = torch.zeros((len(rows), width), dtype=torch.long)
@@ -208,18 +224,21 @@ class SemIf:
             mask[i, width - len(r) :] = 1
         if self.device.type == "cuda":
             ids, mask = ids.pin_memory(), mask.pin_memory()
-        return ids, mask
+            positions = positions.pin_memory() if positions is not None else None
+        return ids, mask, positions
 
     def _last_logits(self, rows: list[list[int]]) -> torch.Tensor:
         """Last-position logits for a left-padded batch of prompts, one forward pass."""
         return self._forward(*self._pad(rows))
 
-    def _forward(self, ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    def _forward(self, ids: torch.Tensor, mask: torch.Tensor, positions: torch.Tensor | None) -> torch.Tensor:
         import torch  # noqa: PLC0415
 
         ids = ids.to(self.device, non_blocking=True)
         mask = mask.to(self.device, non_blocking=True)
         kwargs: dict[str, object] = {"input_ids": ids, "attention_mask": mask, "use_cache": False}
+        if positions is not None:
+            kwargs["position_ids"] = positions.to(self.device, non_blocking=True)
         if "logits_to_keep" in inspect.signature(self.model.forward).parameters:
             kwargs["logits_to_keep"] = 1
         with self.lock, torch.inference_mode():
@@ -268,8 +287,14 @@ class SemIf:
                 row = to_row(q, self.max_options)
                 prompt = self.direct_prompt(state, row)
                 prompts.append(self._checked(self.encode(prompt)))
-        ids, mask = self._pad(prompts)
-        return Prepared(ids=ids, mask=mask, decisions=len(prompts), real_tokens=sum(len(p) for p in prompts))
+        ids, mask, positions = self._pad(prompts)
+        return Prepared(
+            ids=ids,
+            mask=mask,
+            positions=positions,
+            decisions=len(prompts),
+            real_tokens=sum(len(p) for p in prompts),
+        )
 
     def answer_batch(self, requests: Sequence[tuple[str, Mapping[str, object]]]) -> list[dict[str, object]]:
         """decide_batch with the answers: the same left-padded forward, then decide's softmax per question,
@@ -279,13 +304,24 @@ class SemIf:
             raise RuntimeError("run_batch left no letter logits")
         return batch_answers(requests, self.last_letter_logits.tolist(), self.max_options, self.temperature)
 
+    def prompt_tokens(self, state: str, questions: Mapping[str, object]) -> list[int]:
+        """Prompt length per question, as prepare_batch tokenizes it (batch_check's padding per row)."""
+        return [
+            len(self.encode(self.direct_prompt(state, to_row(q, self.max_options))))
+            for q in questions.values()
+        ]
+
     def pin_batch(self, prepared: Prepared) -> Prepared:
         """Page-lock the host tensors so run_batch's non_blocking copy is a true async copy (overlapped)."""
-        return replace(prepared, ids=prepared.ids.pin_memory(), mask=prepared.mask.pin_memory())
+        positions = prepared.positions.pin_memory() if prepared.positions is not None else None
+        return replace(
+            prepared, ids=prepared.ids.pin_memory(), mask=prepared.mask.pin_memory(), positions=positions
+        )
 
     def run_batch(self, prepared: Prepared) -> dict[str, int]:
         """decide_batch's device half: copy in, one forward, the option-letter logits back to the host."""
-        self.last_letter_logits = self._forward(prepared.ids, prepared.mask)[:, self.letter_ids].cpu()
+        logits = self._forward(prepared.ids, prepared.mask, prepared.positions)
+        self.last_letter_logits = logits[:, self.letter_ids].cpu()
         return {"decisions": prepared.decisions, "real_tokens": prepared.real_tokens}
 
     def profile_info(self) -> dict[str, object]:
@@ -388,6 +424,7 @@ def build(spec: ModelSpec, settings: dict[str, Scalar]) -> SemIf:
         yes_no=(single_token(tok, "no"), single_token(tok, "yes")) if mode == "reranker" else None,
         temperature=get_float(settings, "semif_temperature", 1.0),
         close_think=get_bool(settings, "semif_close_think", False),
+        pad_positions=get_bool(settings, "semif_pad_positions", True) and config.model_type != "lfm2_vl",
         hf_config=dict(config.to_dict()),
         ceilings=ceilings,
     )

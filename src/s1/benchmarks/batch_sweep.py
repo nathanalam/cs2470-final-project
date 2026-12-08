@@ -485,6 +485,47 @@ def compare_answers(
     }
 
 
+def per_request(
+    single: Sequence[Mapping[str, Answer]], batched: Sequence[Mapping[str, Answer]]
+) -> list[tuple[float, bool]]:
+    """(largest |dp| over its questions' options, whether any question's argmax changed) per request."""
+    out: list[tuple[float, bool]] = []
+    for one, many in zip(single, batched, strict=True):
+        diff, flip = 0.0, False
+        for key, a in one.items():
+            p, q = answer_probs(a), answer_probs(many[key])
+            diff = max(diff, *(abs(x - y) for x, y in zip(p, q, strict=True)))
+            flip |= _argmax(p) != _argmax(q)
+        out.append((diff, flip))
+    return out
+
+
+def pads(lengths: Sequence[int], size: int) -> list[int]:
+    """Pad tokens per request when requests of these prompt lengths are answered in batches of `size` as
+    answered_in_batches forms them (the last batch filled up from the start)."""
+    out: list[int] = []
+    for k in range(0, len(lengths), size):
+        width = max(lengths[(k + j) % len(lengths)] for j in range(size))
+        out += [width - lengths[i] for i in range(k, min(k + size, len(lengths)))]
+    return out
+
+
+def padding_split(prefix: str, rows: Sequence[tuple[float, bool]], pad: Sequence[int]) -> Metrics:
+    """`prefix`{un,}padded_{max_diff, n, flips}: the requests that were the longest of their batch (no
+    padding: any difference is the batch shape's kernels) against the padded ones, and the diff's
+    correlation with the pad count (pad_corr)."""
+    out: Metrics = {}
+    for name, keep in (("unpadded", lambda n: n == 0), ("padded", lambda n: n > 0)):
+        sel = [r for r, n in zip(rows, pad, strict=True) if keep(n)]
+        out[f"{prefix}{name}_n"] = float(len(sel))
+        out[f"{prefix}{name}_max_diff"] = max((d for d, _ in sel), default=math.nan)
+        out[f"{prefix}{name}_flips"] = float(sum(f for _, f in sel))
+    diffs = [d for d, _ in rows]
+    if len(set(pad)) > 1 and len(set(diffs)) > 1:
+        out[f"{prefix}pad_corr"] = statistics.correlation([float(n) for n in pad], diffs)
+    return out
+
+
 def check_size(settings: Settings, length: int, sizes: Sequence[int]) -> int:
     """The batch the check answers in: `batch_check_size`, else the steady pick at `length` (when the grid
     asked for "steady"), else the grid's largest size."""
@@ -515,7 +556,9 @@ def answered_in_batches(m: object, reqs: Sequence[Request], size: int) -> list[M
 def batch_check(m: Batched, settings: Settings, lengths: Sequence[int], sizes: Sequence[int]) -> Metrics:
     """batch_check = true: `batch_check_rows` pool rows (default 128) answered alone (decide, batch 1) and
     inside batches of the check size (answer_batch), at every length; `batch_check_s<L>_*` per length
-    (compare_answers, plus `_batch`, the size used: the pick halved if it ran out of memory) and the pooled
+    (compare_answers, plus `_batch`, the size used: the pick halved if it ran out of memory; with the model's
+    `prompt_tokens(state, questions) -> [tokens per question]`, also padding_split and a `_worst` note naming
+    the 8 rows with the largest diff and their pad counts) and the pooled
     `batch_check_{max_diff, mean_diff, flip_share, flips, n}` over all lengths. `batch_check_pass` is 1 when
     the pooled max_diff is at most `batch_check_tol` (default 0.03, bf16 kernels differ by batch shape)."""
     decide = getattr(m, "decide", None)
@@ -549,6 +592,16 @@ def batch_check(m: Batched, settings: Settings, lengths: Sequence[int], sizes: S
             continue
         prefix = f"batch_check_s{length}_"
         out |= compare_answers(prefix, single, batched) | {f"{prefix}batch": float(size)}
+        tokens = getattr(m, "prompt_tokens", None)
+        if callable(tokens):
+            rows = per_request(single, batched)
+            pad = pads([max(cast("Sequence[int]", tokens(s, q))) for s, q in reqs], size)
+            out |= padding_split(prefix, rows, pad)
+            worst = sorted(range(len(rows)), key=lambda i: -rows[i][0])[:8]
+            note(f"{prefix}worst", "; ".join(
+                f"{pool[length][i].id} pad={pad[i]} dp={rows[i][0]:.3f}{' flip' if rows[i][1] else ''}"
+                for i in worst
+            ))  # fmt: skip
         single_all += single
         batched_all += batched
         print(

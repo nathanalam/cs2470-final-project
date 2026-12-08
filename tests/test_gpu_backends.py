@@ -261,6 +261,12 @@ def test_semif_batch_answers_read_each_row_as_decide_does():
         semif.batch_answers(reqs, [*logits, logits[0]], 16, 1.0)
 
 
+def test_semif_left_padded_positions_start_at_zero_on_the_first_real_token():
+    # as at batch 1, where the row is unpadded and transformers counts from 0
+    assert semif.left_padded_positions([3, 5], 5) == [[0, 0, 0, 1, 2], [0, 1, 2, 3, 4]]
+    assert semif.left_padded_positions([4], 4) == [[0, 1, 2, 3]]
+
+
 # --- laya ---------------------------------------------------------------------------------------
 
 
