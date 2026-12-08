@@ -182,7 +182,7 @@ At the best batch:
     - qwen3-8b at 1,024 tokens on the H100, H200 and B200: 4 → plateau 1;
     - qwen3-8b and qwen35-9b on the L4 at 128 tokens: 4 → plateau 2.
     - Ten entries changed in all; `docs/steady_state_batch.md` has the table.
-  - **The cost:** several pairs no longer "reach" steady state. Their fastest batch leaves the GPU 5-8% idle, and
+  - **The cost:** several pairs no longer "reach" steady state. Their fastest batch leaves the GPU 5-14% idle (kernel_busy 0.86-0.948), and
     the table says so instead of quoting a slower batch as steady.
 - **Memory caps the batch on the L4.** With 16-17 GB of weights on a 22 GB card:
   - qwen3-8b fits B = 8 at 4k, 4 at 8k and 2 at 16k;
