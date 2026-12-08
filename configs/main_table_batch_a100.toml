@@ -1,0 +1,45 @@
+# Paper main table (exp 2, 2026-12-08): steady-state batch B* for the 9B pair on the A100, plus qwen3-8b on
+# the same card. Modal's "A100-80GB" lands on either an SXM4 (400 W) or a PCIe (300 W) card. All three models
+# run in ONE container (the sweep walks them in sequence), so they share the card, and the record's
+# invariants.gpu says which. qwen3-8b's existing A100 row is SXM4 (20261109-231247-cc3371f7); if this lands on
+# a PCIe card, its row here is the like-for-like one.
+# Same settings as configs/batch_sweep_ref.toml (grid 1..64 at 128 / 1024 tokens, pool 64, inline host prep),
+# which gave every other qwen3-8b and 9B row of the B* table, so the rows are comparable.
+# Estimate: ~5-6 min per model (qwen3-8b took 5.8 min on the SXM4) + ~5 min start-up, ~25 min, ~$1.1.
+#   uv run --group modal s1 submit configs/main_table_batch_a100.toml
+benchmarks = ["batch"]
+
+[launch]
+orchestrator = "modal"
+gpu = "A100-80GB"
+gpus = 1
+cpus = 8
+mem = "28G"
+time = "02:00:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+dtype = "bfloat16"
+measure_ceilings = true
+max_prompt_tokens = 16384
+semif_max_options = 16
+
+[params]
+batch_seed = 0
+batch_pool = 64
+batch_min_decisions = 32
+batch_min_batches = 4
+batch_trace = 2
+batch_warmup = 8
+batch_max_options = 16
+batch_max_question_tokens = 512
+batch_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"
+
+[sweep]
+model = ["qwen35-9b.zeroshot", "jevk5-9b", "qwen3-8b.zeroshot"]
+
+[grid]
+batch_state_tokens = [128, 1024]
+batch_sizes = [1, 2, 4, 8, 16, 32, 64]
