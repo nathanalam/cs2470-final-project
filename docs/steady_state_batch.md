@@ -85,9 +85,11 @@ When the run starts, the runner:
 1. **Checks which GPU it really got** (`nvidia-smi`, not the requested label; Slurm labels are sometimes
    wrong).
 2. **Looks up the table** for that model, setup and GPU, and takes the value for the nearest measured
-   length within 2x (64-256 tokens use the 128 entry, 512-2048 the 1024 entry). If the entry was measured
-   with a particular setup (overlapped prompt prep, a Laya mode), the run uses that setup unless the config sets
-   it.
+   length within 2x (64-256 tokens use the 128 entry, 512-2048 the 1024 entry; for qwen3-8b and LFM2 on the L4
+   and H100, 2,048-32,768 tokens use the long-state entries below), each length on its own. If the entry was
+   measured with a particular setup (overlapped prompt prep, a Laya mode), the run uses that setup unless the
+   config sets it; if two lengths' entries were measured with different setups, the run stops and asks the
+   config to choose.
 3. **Runs only that batch** at each length (or half, it and double with `"steady-bracket"`).
 4. **Records what it chose and why** in the run's params: `batch_sizes_at` (e.g. `"128:32,1024:16"`;
    `vl_batch_sizes_at` for d1-3B, e.g. `"image@1024:1,none@0:32"`),
@@ -136,9 +138,11 @@ faster or the pick is no longer 95% busy, re-sweep and update the table.
 
 1. Sweep the pair with explicit sizes (e.g. `batch_sizes = [1, 2, 4, 8, 16, 32, 64]`, as in
    `configs/steady_state_batch_l4.toml`) and commit the record.
-2. Add a row to `_BATCH` (or `_CONCURRENCY`) in `src/s1/steady_state.py` with the run ID and setup.
+2. Add a row to `_BATCH` (or `_CONCURRENCY`; `_LONG` for one length past 1,024 tokens) in
+   `src/s1/steady_state.py` with the run ID and setup.
 3. Run `uv run python -c "from s1 import steady_state; print(steady_state.summary_table());
-   print(); print(steady_state.markdown_table())"` and paste the output into this page.
+   print(); print(steady_state.markdown_table()); print(); print(steady_state.long_markdown_table())"` and
+   paste the output into this page.
    `tests/test_steady_state.py` recomputes every row from its record and checks this page matches the code.
 
 ## Full table
@@ -199,6 +203,38 @@ Every entry, with the setup it was measured under and its source run (all on Mod
 | openjev | H100 | 8 | yes | 20261119-222601-d16bbfd0 .. 20261119-225651-791ecf60 |
 | openjev | H200 | 8 | yes | 20261119-222601-cb08832a .. 20261119-225427-4bc2fe3b |
 | openjev | B200 | 8 | yes | 20261119-222602-58b3adbb .. 20261119-224749-e9aa1791 |
+
+## Long states (4k-16k tokens)
+
+Experiment 4 (`configs/length_sweep_{qwen3,lfm2}_s{4096,8192,16384}.toml`): one batch sweep per model x GPU x
+length, the same 32 JEVal rows cut to each length. What it found is in `results/length_findings.md`; for
+picking a batch, two things matter:
+
+- **At these lengths B = 1 is the fastest batch in 11 of 12 series** (LFM2 on the H100 at 4,096: B = 16 is
+  3% faster). A padded batch loses more as the state grows: B = 2 runs 10-21% slower per decision than B = 1 at
+  4,096 tokens (1% for LFM2 on the H100), 16-33% at 8,192 and 28-53% at 16,384, most likely because it takes a
+  masked attention kernel instead of the causal one (not traced).
+  The rule above only asks that no *larger* batch be 5% faster, so where B = 1 is just under 95% busy
+  (0.93-0.948) the rule's pick is a larger, slower batch: qwen3-8b on the H100 at 4,096 and 8,192 (B = 1 is 21%
+  and 49% faster), LFM2 on the H100 at 8,192 and 16,384 (23%, 39%) and on the L4 at 16,384 (44%). The rows
+  below are what the rule gives, as the test requires; `LONG_NOTES` in the code marks those five.
+- **Memory caps the batch.** On the L4, qwen3-8b fits B = 2 at 16,384 tokens and LFM2 B = 4 at 4,096; on the
+  H100, LFM2 fits B = 16 at 16,384 (OOM points are in the records).
+
+| Model | GPU | Setup | State tokens | Batch | Steady state reached? | Source run |
+|---|---|---|---|---|---|---|
+| qwen3-8b.zeroshot | L4 | inline prep | 4096 | 1 | yes | 20261208-224621-5303fc4f |
+| qwen3-8b.zeroshot | L4 | inline prep | 8192 | 1 | yes | 20261208-224626-bd6dddbc |
+| qwen3-8b.zeroshot | L4 | inline prep | 16384 | 1 | yes | 20261208-224626-3c574647 |
+| lfm2-8b-a1b.zeroshot | L4 | overlapped prep | 4096 | 1 | no (plateau) | 20261208-224627-a371a4b5 |
+| lfm2-8b-a1b.zeroshot | L4 | overlapped prep | 8192 | 1 | no (plateau) | 20261208-224621-91bc1ba0 |
+| lfm2-8b-a1b.zeroshot | L4 | overlapped prep | 16384 | 2 | yes | 20261208-224628-7e852af8 |
+| qwen3-8b.zeroshot | H100 | inline prep | 4096 | 4 | yes | 20261208-224622-667ad5f5 |
+| qwen3-8b.zeroshot | H100 | inline prep | 8192 | 2 | yes | 20261208-224624-d52f680f |
+| qwen3-8b.zeroshot | H100 | inline prep | 16384 | 1 | yes | 20261208-224624-e62dff70 |
+| lfm2-8b-a1b.zeroshot | H100 | overlapped prep | 4096 | 16 | yes | 20261208-224633-7747674a |
+| lfm2-8b-a1b.zeroshot | H100 | overlapped prep | 8192 | 8 | yes | 20261208-224619-f86dda7e |
+| lfm2-8b-a1b.zeroshot | H100 | overlapped prep | 16384 | 2 | yes | 20261208-224625-84241378 |
 
 ## d1-3B (`vl_batch`)
 

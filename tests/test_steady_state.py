@@ -106,6 +106,7 @@ def test_doc_embeds_the_current_tables():
     text = DOC.read_text()
     assert steady_state.summary_table() in text and steady_state.markdown_table() in text
     assert steady_state.vl_markdown_table() in text
+    assert steady_state.long_markdown_table() in text
 
 
 # ---------------------------------------------------------------- lookup
@@ -132,7 +133,34 @@ def test_nearest_length_within_a_factor_of_two():
     assert steady_state.nearest(e, 4096) is None and steady_state.nearest(e, 32) is None
 
 
+def test_long_entries_are_picked_per_length():
+    short = lookup("qwen3-8b.zeroshot", "H100", {})
+    assert short is not None and set(short.at) == {128, 1024}  # no length: the short table only
+    long = lookup("qwen3-8b.zeroshot", "H100", {}, length=16384)
+    assert long is not None and long.at == {16384: 1} and long.runs == ("20261208-224624-e62dff70",)
+    near = lookup("qwen3-8b.zeroshot", "H100", {}, length=12000)  # within 2x of 8192 and 16384
+    assert near is not None and steady_state.nearest(near, 12000) in (8192, 16384)
+    assert lookup("qwen3-8b.zeroshot", "H100", {}, length=65536) is None
+
+
 # ---------------------------------------------------------------- resolve
+
+
+def test_resolve_mixes_short_and_long_entries():
+    grid: dict[str, list[Scalar]] = {"batch_state_tokens": [128, 16384], "batch_sizes": ["steady"]}
+    out = resolve(_spec("qwen3-8b.zeroshot", grid=grid), "NVIDIA H100 80GB HBM3")
+    assert out.params["batch_sizes_at"] == "128:4,16384:1" and out.grid == {"batch_sizes": [1, 4]}
+    assert out.params["steady_runs"] == "20261109-211259-b63a8b3e,20261208-224624-e62dff70"
+    assert out.params["steady_status"] == "128:reached,16384:reached"
+
+
+def test_resolve_refuses_entries_measured_with_different_setups():
+    # lfm2 on the L4: the 1024 entry ran inline prep, the 4096 entry overlapped
+    grid: dict[str, list[Scalar]] = {"batch_state_tokens": [1024, 4096], "batch_sizes": ["steady"]}
+    with pytest.raises(SteadyStateError, match="different batch_host_prep"):
+        resolve(_spec("lfm2-8b-a1b.zeroshot", grid=grid), "NVIDIA L4")
+    with pytest.raises(SteadyStateError, match="no measured steady-state batch"):
+        resolve(_spec("lfm2-8b-a1b.zeroshot", grid=grid, batch_host_prep="inline"), "NVIDIA L4")
 
 
 def test_resolve_table_pick_and_record_fields():

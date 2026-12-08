@@ -28,3 +28,22 @@ B\* at 128 / 1024 tokens; "none (x)" = no batch reaches kernel_busy 0.95 without
 - **elephant-1, bongard-mini, d1-3B (text)**: cannot batch. No `decide_batch` yet. d1's packed path in PR #18 already takes text requests, so its text path needs only that PR plus a config; bongard needs per-row encoder states (its runtime assumes one shared state); elephant needs a batched op in its worker protocol.
 
 **Host prep, three ways on one H100** (records 20261122-175101/-175309/-175440): inline never reaches 0.95 (0.90 at B = 64), while pretokenized and **overlapped** (batch i+1 prepared on a CPU thread while batch i runs, prep kept in the wall time) both reach B\* 32 / 16 at 121 / 49 decisions/s. Overlapping hides the prep completely from B = 4 up (mean wait 0.01 ms at B = 64), so the pretokenized numbers are what a serving loop gets.
+
+### Long states, 4k-16k tokens (experiment 4, records of 2026-12-08)
+
+Full analysis: `results/length_findings.md`. qwen3-8b and LFM2 on the L4 and the H100, one batch sweep per
+length:
+
+- **No crossover to memory-bound up to 16,384 tokens.** Measured: the memory controller stays 30-58% busy,
+  the GPUs run power-limited, achieved FLOP/s holds or rises (qwen3-8b on the H100 350 → 460 TFLOP/s), and
+  per-token throughput is flat or falls only by the added attention work. Modeled intensity rises ~11x from 1k
+  to 16k, so the trend points away from memory-bound; the model overstates real DRAM intensity 5-30x (ncu,
+  experiment 3), so its absolute distance from the ridge is not evidence.
+- **Not overhead-bound either.** At >= 4k tokens one request fills the GPU: kernel_busy at B = 1 is 0.90-1.01
+  everywhere.
+- **The best batch shrinks to 1.** B = 1 is the fastest batch in 11 of 12 series. A padded batch runs 10-21%
+  slower per decision at 4k, 16-33% at 8k and 28-53% at 16k (LFM2 on the H100 at 4k: within 3%), most likely a
+  masked-attention kernel (untraced).
+- **The B\* rule picks a slower batch in 5 of 12 series.** It never compares against smaller batches, so where
+  B = 1 is just under 0.95 busy it picks a larger batch 17-33% slower. The long-state table rows record the rule
+  as it stands; changing the rule is a method decision.
