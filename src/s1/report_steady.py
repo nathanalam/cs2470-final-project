@@ -7,7 +7,8 @@ so mixes batch size into the result).
   as busy. The steady-state batch B* at state length L is the smallest B with kernel_busy >= 0.95 whose
   decisions/s no other batch that ran (larger or smaller) beats by >= 5%: it must be within 5% of the fastest.
   When no B qualifies, B* is "not reached" and the report gives the highest kernel_busy and the throughput
-  plateau (the same rule without the utilization condition: the smallest B within 5% of the fastest).
+  plateau (the same rule without the utilization condition: the smallest B within 5% of the fastest). That
+  includes the case where some batches are busy and others near the fastest but none is both.
   Until 2026-12-08 only larger batches counted, which let a busy but slower batch win where a smaller one was
   faster (long states, results/length_findings.md).
 - **OpenJev** (vLLM, `jeval` benchmark): there is no per-batch kernel trace, only nvidia-smi. Steady state

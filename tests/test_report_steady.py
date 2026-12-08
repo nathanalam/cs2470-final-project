@@ -45,6 +45,19 @@ def test_a_faster_smaller_batch_beats_a_busier_larger_one():
     assert st is not None and st.b_star == 2 and st.plateau == 1
 
 
+def test_no_batch_both_busy_and_near_the_fastest_gives_the_plateau():
+    # exp 2's A100 PCIe shape at 128 tokens: B=1 busy but 93% of the fastest, B=2 fastest but 0.85 busy, B=4
+    # busy but 92%. No batch meets both conditions, so B* is not reached and the plateau is the smallest batch
+    # within 5% of the fastest: here B=2, the fastest itself.
+    st = steady(_pts((1.00, 0.85, 1.02), (93.0, 100.0, 92.0)), 128)
+    assert st is not None
+    assert st.b_star is None and st.plateau == 2 and st.speed == 100.0
+    assert report_steady.b_star_cell(st) == "not reached (plateau B=2)"
+    # the plateau is the smallest batch within 5% of the fastest, not the fastest: B=4 is 2% faster than B=2
+    st = steady(_pts((0.80, 0.85, 0.90), (80.0, 100.0, 102.0)), 128)
+    assert st is not None and st.b_star is None and st.plateau == 2
+
+
 def test_trace_inflation_counts_as_busy_and_oom_points_are_skipped():
     st = steady(_pts((1.15, 1.02, 0.99), (5, 5.1, 5.0), oom=(8, 16)), 1024)
     assert st is not None
