@@ -51,6 +51,19 @@ def test_subset_is_seeded_and_model_independent():
     assert len(a) == 10
 
 
+def test_jeval_subset_roofline_asks_the_roofline_rows(monkeypatch):
+    rows = [row(i, "noul" if i % 3 else "choice", state_words=5 + i) for i in range(40)] + [row(99, "score")]
+    monkeypatch.setattr(jeval, "load_rows", lambda: rows)
+    settings: dict[str, Scalar] = {"roofline_limit": 12, "roofline_seed": 5, "jeval_subset": "roofline"}
+    natural, _, lengths = roofline.select(settings)
+    assert lengths == []
+    assert [r.id for r in jeval.sample(settings)] == [r.id for r in natural]
+    with pytest.raises(ValueError, match="jeval_limit"):
+        jeval.sample({**settings, "jeval_limit": 5})
+    with pytest.raises(ValueError, match="jeval_subset"):
+        jeval.sample({"jeval_subset": "lengths"})
+
+
 def question(tokens, ms, correct=True, counted=math.nan):
     a = flops.arch(QWEN3_8B)
     cost = flops.cost(a, flops.Forward(rows=1, tokens=tokens, ms=ms))

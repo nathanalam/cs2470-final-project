@@ -311,7 +311,11 @@ def run(
             f"{QPR_AXIS} needs [grid] {roofline.LENGTH_AXIS} too (the state lengths to hold fixed)"
         )
     points, skipped = plan(
-        jeval.load_rows(), roofline._counter(settings), settings, lengths, parse_int_list(settings, QPR_AXIS)
+        jeval.load_rows(),
+        roofline.token_counter(settings),
+        settings,
+        lengths,
+        parse_int_list(settings, QPR_AXIS),
     )
     if skipped:
         note("roofline_qpr_skipped", "; ".join(f"s{n}_q{q}" for n, q in skipped))

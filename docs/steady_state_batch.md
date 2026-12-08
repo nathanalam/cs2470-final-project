@@ -32,9 +32,9 @@ Default setup, **batch at 128-token / 1024-token states**. `*` = 95% busy not re
 
 | Model | L4 | A100-SXM4 | A100-PCIe | H100 | H200 | B200 |
 |---|---|---|---|---|---|---|
-| qwen3-8b.zeroshot | 2 / 1* | 1 / 1 | - | 4 / 1* | 4 / 1* | 64 / 1* |
-| qwen35-9b.zeroshot | 2 / 1* | - | - | - | - | - |
-| jevk5-9b | 2 / 1 | - | - | - | - | - |
+| qwen3-8b.zeroshot | 2 / 1* | 1 / 1 | 2 / 1* | 4 / 1* | 4 / 1* | 64 / 1* |
+| qwen35-9b.zeroshot | 2 / 1* | - | 2 / 1* | 4 / 4 | 4 / 4 | 4 / 1 |
+| jevk5-9b | 2 / 1 | - | 2 / 1* | 4 / 4 | 4 / 4 | 4 / 1 |
 | kev-4b.hybrid | 8 / 1 | 16 / 2* | - | 16 / 2* | 16 / 2* | 16 / 8* |
 | lfm2-8b-a1b.zeroshot | 2 / 1* | 32 / 32* | 32 / 32 (overlapped) | 32 / 16 (overlapped) | 32 / 8 (overlapped) | 32 / 16 (overlapped) |
 | kev-4b.qwen3 | 1 / 1* | - | - | - | - | - |
@@ -171,12 +171,17 @@ Every entry, with the setup it was measured under and its source run (all on Mod
 | qwen3-8b.zeroshot | A100-SXM4 | inline prep | 1 | 1 | yes | 20261109-231247-cc3371f7 |
 | kev-4b.hybrid | A100-SXM4 | default | 16 | 2 | 128: reached, 1024: plateau | 20261109-230438-7a7d5a81 |
 | lfm2-8b-a1b.zeroshot | A100-SXM4 | inline prep | 32 | 32 | no (plateau) | 20261119-222604-2a4972b9 |
+| qwen3-8b.zeroshot | A100-PCIe | inline prep | 2 | 1 | 128: plateau, 1024: reached | 20261208-230730-b9060403 |
+| qwen35-9b.zeroshot | A100-PCIe | inline prep | 2 | 1 | 128: plateau, 1024: reached | 20261208-225243-b66e0a4c |
+| jevk5-9b | A100-PCIe | inline prep | 2 | 1 | 128: plateau, 1024: reached | 20261208-230122-451586bc |
 | lfm2-8b-a1b.zeroshot | A100-PCIe | overlapped prep | 32 | 32 | yes | 20261122-181032-8ea3ce5e |
 | laya.english | A100-SXM4 | eager mode | 32 | 32 | no (plateau) | 20261109-230437-6351524c |
 | laya.english | A100-SXM4 | graphs mode | 32 | 32 | no (plateau) | 20261109-230556-bc2c7922 |
 | laya.english | A100-SXM4 | compile mode | 32 | 32 | no (plateau) | 20261109-230701-057912aa |
 | laya.english | A100-SXM4 | compile_graphs mode | 32 | 32 | no (plateau) | 20261109-230957-e4075dcf |
 | qwen3-8b.zeroshot | H100 | inline prep | 4 | 1 | 128: reached, 1024: plateau | 20261109-211259-b63a8b3e |
+| qwen35-9b.zeroshot | H100 | inline prep | 4 | 4 | yes | 20261208-224847-6584ee2d |
+| jevk5-9b | H100 | inline prep | 4 | 4 | yes | 20261208-225402-0affed01 |
 | lfm2-8b-a1b.zeroshot | H100 | overlapped prep | 32 | 16 | yes | 20261122-175440-dc068906 |
 | lfm2-8b-a1b.zeroshot | H100 | pretokenized prep | 32 | 16 | yes | 20261119-230040-acb6fcff |
 | lfm2-8b-a1b.zeroshot | H100 | inline prep | 32 | 16 | no (plateau) | 20261119-222604-5a3f7682 |
@@ -186,6 +191,8 @@ Every entry, with the setup it was measured under and its source run (all on Mod
 | laya.english | H100 | compile mode | 64 | 32 | no (plateau) | 20261109-230730-559ab4d1 |
 | laya.english | H100 | compile_graphs mode | 64 | 32 | no (plateau) | 20261109-231109-e21280ed |
 | qwen3-8b.zeroshot | H200 | inline prep | 4 | 1 | 128: reached, 1024: plateau | 20261109-231248-7eb18713 |
+| qwen35-9b.zeroshot | H200 | inline prep | 4 | 4 | yes | 20261208-224853-edceabb0 |
+| jevk5-9b | H200 | inline prep | 4 | 4 | yes | 20261208-225357-f1ad2461 |
 | lfm2-8b-a1b.zeroshot | H200 | overlapped prep | 32 | 8 | yes | 20261122-181037-5b2031f6 |
 | lfm2-8b-a1b.zeroshot | H200 | inline prep | 32 | 16 | no (plateau) | 20261119-222601-ced5a93f |
 | kev-4b.hybrid | H200 | default | 16 | 2 | no (plateau) | 20261109-230438-b785789f |
@@ -194,6 +201,8 @@ Every entry, with the setup it was measured under and its source run (all on Mod
 | laya.english | H200 | compile mode | 32 | 32 | no (plateau) | 20261109-230702-5f3feeec |
 | laya.english | H200 | compile_graphs mode | 32 | 32 | no (plateau) | 20261109-230958-c55ccaa2 |
 | qwen3-8b.zeroshot | B200 | inline prep | 64 | 1 | no (plateau) | 20261109-231135-fd87886c |
+| qwen35-9b.zeroshot | B200 | inline prep | 4 | 1 | yes | 20261208-224846-724e98ff |
+| jevk5-9b | B200 | inline prep | 4 | 1 | yes | 20261208-225259-4d145b79 |
 | lfm2-8b-a1b.zeroshot | B200 | overlapped prep | 32 | 16 | yes | 20261122-181855-63c8017d |
 | lfm2-8b-a1b.zeroshot | B200 | inline prep | 32 | 16 | no (plateau) | 20261119-222600-33e72d92 |
 | kev-4b.hybrid | B200 | default | 16 | 8 | no (plateau) | 20261109-230440-c7b126b6 |
