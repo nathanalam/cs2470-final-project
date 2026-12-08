@@ -5,13 +5,15 @@
 # lean metrics plus the tensor-pipe utilization. One length per run ([sweep]), so the window is per length.
 # B* comes from the steady-state table: qwen3-8b 4 / 4 (H100), 4 / 1 (L4); lfm2-8b-a1b 32 / 16 with overlapped
 # prep (H100; the table's setup), 2 / 1 plateau (L4).
-# Cost: ~0.4 s of replay per kernel, so ~4 min of ncu + ~2 min load per run, 4 runs per GPU: ~30 min per GPU.
+# Cost: the smoke test (configs/ncu_steady_smoke.toml) replayed ~0.8 s per kernel on the H100, so ~9 min of ncu
+# per run, 4 runs: ~40 min. The L4 replays ~6 s per kernel, so it has its own config with a shorter window
+# (configs/ncu_steady_l4.toml).
 #   uv run --group modal s1 submit configs/ncu_steady.toml --ncu 1
 benchmarks = ["steady_ncu"]
 
 [launch]
 orchestrator = "modal"
-gpu = ["H100", "L4"]  # require_gpu is set per GPU by the launcher
+gpu = ["H100"]  # require_gpu is set by the launcher
 gpus = 1
 cpus = 8
 mem = "28G"
