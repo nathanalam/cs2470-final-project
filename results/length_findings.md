@@ -4,12 +4,16 @@
 states run to ~16k tokens, where attention grows and memory shrinks the batch. Is there a state length where a
 decision model at its steady-state batch becomes memory-bound (or overhead-bound)?
 
-**Answer: no crossover up to 16,384 tokens, on either GPU, for either model.** Longer states push both models
-further into the compute-bound region:
-- modeled intensity rises 10x from 1k to 16k tokens;
-- the GPU stays 92-101% kernel-busy;
-- achieved FLOP/s holds or rises;
-- the memory controller stays 30-58% busy.
+**Answer: no crossover up to 16,384 tokens, on either GPU, for either model.** What we measured:
+- the memory controller stays 30-58% busy at every length;
+- the GPUs run power-limited;
+- achieved FLOP/s holds or rises with length;
+- per-token throughput is flat, or falls only by the added attention work;
+- the GPU stays 92-101% kernel-busy at B = 1, so it is not overhead-bound either.
+
+Modeled intensity (FLOP/byte against compulsory traffic) rises ~11x from 1k to 16k tokens. That direction should
+hold, but the model overstates real DRAM intensity by 5-30x (experiment 3's ncu counters), so it says nothing
+about the absolute distance from the ridge.
 
 What changes with length is not the bound but the best batch: **at 4k-16k tokens B = 1 is the fastest batch in
 11 of 12 series.** Padded batches lose 10-53% per decision, and memory caps the batch on the L4.
@@ -26,7 +30,8 @@ What changes with length is not the bound but the best batch: **at 4k-16k tokens
 - **Attention:** transformers 5.17 with `attn_implementation = sdpa` (no flash-attn package); torch 2.13.
 - **Baselines:** the 128- and 1,024-token points are the steady-state table's records; see "Read with care" for
   how they differ.
-- **Ridges:** measured on these Modal cards (`roofline_findings.md`):
+- **Ridges:** measured on these Modal cards (`roofline_findings.md`). They are quoted for scale only: the
+  intensity column is modeled, not measured (see below).
   - L4: 57 TFLOP/s, ridge ~245 FLOP/byte;
   - H100: 677 TFLOP/s, 2,980 GB/s, ridge ~227 FLOP/byte.
 
@@ -35,11 +40,14 @@ What changes with length is not the bound but the best batch: **at 4k-16k tokens
 Columns:
 - **B\*:** what the rule gives (smallest batch >= 95% kernel-busy that no larger batch beats by 5%).
 - **Best B:** the fastest batch.
-- **I:** modeled FLOP/byte at B = 1 (compulsory traffic, `s1.flops`).
+- **Modeled I:** FLOP/byte at B = 1 against compulsory traffic only (`s1.flops`). Bytes are a lower bound, so
+  this overstates real DRAM intensity: ncu measures qwen3-8b at 128 tokens at ~377 FLOP/byte on the H100 and
+  ~315 on the L4, where the model gives thousands. Read the column for its trend with length, not against the
+  ridge.
 - **Mem-ctl %:** nvidia-smi memory-controller utilization, pooled over the run.
 - **Max B that fits:** the largest batch that did not run out of memory.
 
-| Model | GPU | State tokens | B\* | Best B | kernel_busy at B=1 | Decisions/s (best) | Tokens/s (best) | TFLOP/s wall (best) | I at B=1 | Mem-ctl % | Max B that fits |
+| Model | GPU | State tokens | B\* | Best B | kernel_busy at B=1 | Decisions/s (best) | Tokens/s (best) | TFLOP/s wall (best) | Modeled I at B=1 | Mem-ctl % | Max B that fits |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | qwen3-8b | L4 | 1,024 | 1 | 1 | 1.08 | 2.19 | 2,852 | 41 | 1,168 | 53 | 16 |
 | qwen3-8b | L4 | 4,096 | 1 | 1 | 0.99 | 0.61 | 2,710 | 41 | 3,774 | 47 | 8 |
@@ -63,36 +71,39 @@ over that record's 128- and 1,024-token sweep.
 
 ## What we found
 
-### Not memory-bound, and further from it as the state grows
+### Not memory-bound: the measured evidence
 
-- **Intensity moves away from the ridge, not toward it.** Prefill reads the weights once per pass whatever the
-  length, while attention FLOPs grow with length squared. So modeled FLOP/byte at B = 1 grows ~11x from 1k to
-  16k tokens:
-  - qwen3-8b: 1,168 → 12,677;
-  - LFM2: 224 → 2,762.
-- **Only one point is near a ridge:** LFM2 at 1,024 tokens and B = 1 (224 FLOP/byte, at the H100's 227). Its
-  experts make the weight traffic large. By 4,096 tokens it is at 3x the ridge.
-- **Under the compulsory-traffic model** (`s1.flops`), no prefill-only decision model can cross into the
-  memory-bound region by growing its state. If memory bound it anywhere, it would have to be through traffic the
-  model leaves out (activations that spill out of L2, attention tiles), and the next three measurements argue
-  against that.
 - **The memory controller is never saturated.** nvidia-smi memory-controller utilization is 30-58% at every
   length on both GPUs:
   - on the H100 it rises somewhat with length: qwen3-8b 30 → 40%, LFM2 37 → 51%;
   - on the L4 it is flat at 41-58%.
   - A bandwidth-bound run would sit near 90-100%.
-  - This is the un-modeled activation traffic, not weight streaming: the compulsory bandwidth at B = 1 is
-    3-275 GB/s at >= 4k tokens, under 10% of either card's bandwidth.
+  - The traffic it does see is mostly activations, not weights. Unfused elementwise and norm kernels write
+    activations out to DRAM and read them back; experiment 3's ncu counters put them at ~30% of kernel time.
+- **The GPUs run power-limited:** the clock drops below max for most of the run.
+  - L4: SM clock 1.2-1.6 GHz, throttled in 54-94% of samples, at 52-69 W of its 72 W cap.
+  - H100 with qwen3-8b at 16k: 1.72 GHz, 0.93 throttled, 642 W of 700 W.
+  - Arithmetic sets the time, and power caps the clock that does it.
 - **Achieved FLOP/s holds or rises with length.** This is what a compute-bound workload does as the share of
   dense matmul work grows; it is not what a memory-bound one does.
   - qwen3-8b on the L4: 41 → 44 TFLOP/s, 72-77% of the card's measured 57;
   - qwen3-8b on the H100: 350 → 460 TFLOP/s, 68% of 677 at 16k;
   - LFM2 on the L4: 23 → 27 TFLOP/s;
   - LFM2 on the H100: 231 → 247 TFLOP/s.
-- **The GPUs run power-limited:** the clock drops below max for most of the run.
-  - L4: SM clock 1.2-1.6 GHz, throttled in 54-94% of samples, at 52-69 W of its 72 W cap.
-  - H100 with qwen3-8b at 16k: 1.72 GHz, 0.93 throttled, 642 W of 700 W.
-  - Arithmetic sets the time, and power caps the clock that does it.
+- **Per-token throughput is flat, or falls only by the added attention work** (next sections).
+
+### The modeled intensity trend
+
+- **Prefill reads the weights once per pass whatever the length, while attention FLOPs grow with length
+  squared.** So modeled FLOP/byte at B = 1 grows ~11x from 1k to 16k tokens:
+  - qwen3-8b: 1,168 → 12,677;
+  - LFM2: 224 → 2,762.
+- **The direction should hold for real traffic.** The activation traffic the model leaves out grows about
+  linearly with tokens, like the dense FLOPs, while attention FLOPs grow faster.
+- **The absolute numbers should not be read against the ridge.** The model counts compulsory bytes only, and
+  ncu measures 5-30x lower real intensity at short states (qwen3-8b at 128 tokens: ~377 FLOP/byte on the H100,
+  ~315 on the L4, against modeled thousands). Measured intensity at long states is not available; the
+  memory-controller load above is the direct check.
 
 ### Not overhead-bound either
 
@@ -196,8 +207,8 @@ At the best batch:
 - **Mem-ctl % is a run-level average.** It covers every batch size in the run, including OOM attempts, at a
   500 ms sampling interval; the batch benchmark does not sample per point. One length per run is what makes it a
   per-length number at all.
-- **Modeled intensity counts compulsory traffic only.** It is a lower bound on real traffic. The measured
-  memory-controller load is the check on it here.
+- **Modeled intensity counts compulsory traffic only.** It overstates real DRAM intensity 5-30x (ncu,
+  experiment 3). The measured memory-controller load is the check on it here.
 - **One sweep per point, so no error bars.** The B = 1 vs B = 2 gaps (10-53%) are well beyond run-to-run noise
   in earlier sweeps (a few %). The 3% LFM2 H100 4k gain is not.
 

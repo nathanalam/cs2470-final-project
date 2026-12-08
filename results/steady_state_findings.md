@@ -34,9 +34,11 @@ B\* at 128 / 1024 tokens; "none (x)" = no batch reaches kernel_busy 0.95 without
 Full analysis: `results/length_findings.md`. qwen3-8b and LFM2 on the L4 and the H100, one batch sweep per
 length:
 
-- **No crossover to memory-bound up to 16,384 tokens.** Modeled intensity at B = 1 rises ~11x from 1k to 16k
-  (qwen3-8b 1,168 → 12,677, LFM2 224 → 2,762 FLOP/byte; ridges ~245 L4, ~227 H100). Achieved FLOP/s holds or
-  rises (qwen3-8b on the H100 350 → 460 TFLOP/s), and the memory controller stays 30-58% busy.
+- **No crossover to memory-bound up to 16,384 tokens.** Measured: the memory controller stays 30-58% busy,
+  the GPUs run power-limited, achieved FLOP/s holds or rises (qwen3-8b on the H100 350 → 460 TFLOP/s), and
+  per-token throughput is flat or falls only by the added attention work. Modeled intensity rises ~11x from 1k
+  to 16k, so the trend points away from memory-bound; the model overstates real DRAM intensity 5-30x (ncu,
+  experiment 3), so its absolute distance from the ridge is not evidence.
 - **Not overhead-bound either.** At >= 4k tokens one request fills the GPU: kernel_busy at B = 1 is 0.90-1.01
   everywhere.
 - **The best batch shrinks to 1.** B = 1 is the fastest batch in 11 of 12 series. A padded batch runs 10-21%
