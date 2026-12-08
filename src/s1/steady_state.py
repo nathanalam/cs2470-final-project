@@ -154,12 +154,17 @@ laya.english          L4         16   16    P    P     20261109-210356-5f94a8be 
 qwen3-8b.zeroshot     A100-SXM4  1    1     R    R     20261109-231247-cc3371f7  batch_host_prep=inline
 kev-4b.hybrid         A100-SXM4  16   2     R    P     20261109-230438-7a7d5a81  -
 lfm2-8b-a1b.zeroshot  A100-SXM4  32   32    P    P     20261119-222604-2a4972b9  batch_host_prep=inline,semif_experts_implementation=
+qwen3-8b.zeroshot     A100-PCIe  2    1     P    R     20261208-230730-b9060403  batch_host_prep=inline
+qwen35-9b.zeroshot    A100-PCIe  2    1     P    R     20261208-225243-b66e0a4c  batch_host_prep=inline
+jevk5-9b              A100-PCIe  2    1     P    R     20261208-230122-451586bc  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  A100-PCIe  32   32    R    R     20261122-181032-8ea3ce5e  batch_host_prep=overlapped,semif_experts_implementation=
 laya.english          A100-SXM4  32   32    P    P     20261109-230437-6351524c  laya_mode=eager
 laya.english          A100-SXM4  32   32    P    P     20261109-230556-bc2c7922  laya_mode=graphs
 laya.english          A100-SXM4  32   32    P    P     20261109-230701-057912aa  laya_mode=compile
 laya.english          A100-SXM4  32   32    P    P     20261109-230957-e4075dcf  laya_mode=compile_graphs
 qwen3-8b.zeroshot     H100       4    1     R    P     20261109-211259-b63a8b3e  batch_host_prep=inline
+qwen35-9b.zeroshot    H100       4    4     R    R     20261208-224847-6584ee2d  batch_host_prep=inline
+jevk5-9b              H100       4    4     R    R     20261208-225402-0affed01  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  H100       32   16    R    R     20261122-175440-dc068906  batch_host_prep=overlapped,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  H100       32   16    R    R     20261119-230040-acb6fcff  batch_host_prep=pretokenized,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  H100       32   16    P    P     20261119-222604-5a3f7682  batch_host_prep=inline,semif_experts_implementation=
@@ -169,6 +174,8 @@ laya.english          H100       64   16    P    P     20261109-230623-02c3b499 
 laya.english          H100       64   32    P    P     20261109-230730-559ab4d1  laya_mode=compile
 laya.english          H100       64   32    P    P     20261109-231109-e21280ed  laya_mode=compile_graphs
 qwen3-8b.zeroshot     H200       4    1     R    P     20261109-231248-7eb18713  batch_host_prep=inline
+qwen35-9b.zeroshot    H200       4    4     R    R     20261208-224853-edceabb0  batch_host_prep=inline
+jevk5-9b              H200       4    4     R    R     20261208-225357-f1ad2461  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  H200       32   8     R    R     20261122-181037-5b2031f6  batch_host_prep=overlapped,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  H200       32   16    P    P     20261119-222601-ced5a93f  batch_host_prep=inline,semif_experts_implementation=
 kev-4b.hybrid         H200       16   2     P    P     20261109-230438-b785789f  -
@@ -177,6 +184,8 @@ laya.english          H200       64   64    P    P     20261109-230603-94e3dd99 
 laya.english          H200       32   32    P    P     20261109-230702-5f3feeec  laya_mode=compile
 laya.english          H200       32   32    P    P     20261109-230958-c55ccaa2  laya_mode=compile_graphs
 qwen3-8b.zeroshot     B200       64   1     P    P     20261109-231135-fd87886c  batch_host_prep=inline
+qwen35-9b.zeroshot    B200       4    1     R    R     20261208-224846-724e98ff  batch_host_prep=inline
+jevk5-9b              B200       4    1     R    R     20261208-225259-4d145b79  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  B200       32   16    R    R     20261122-181855-63c8017d  batch_host_prep=overlapped,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  B200       32   16    P    P     20261119-222600-33e72d92  batch_host_prep=inline,semif_experts_implementation=
 kev-4b.hybrid         B200       16   8     P    P     20261109-230440-c7b126b6  -
