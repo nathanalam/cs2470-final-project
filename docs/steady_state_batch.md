@@ -19,7 +19,12 @@ measured answer for each pair and explains how future runs pick it automatically
      under 95% busy and the fastest, the rule picked a busier but slower batch (up to 49% slower at long
      states). Ten table entries changed; `results/length_findings.md` lists them.
 4. When no batch reaches 95% (the CPU holds the GPU back however large the batch), the table records the
-   **plateau** instead: the smallest batch within 5% of the fastest. Runs at a plateau batch are *not* at
+   **plateau** instead: the smallest batch within 5% of the fastest. This also covers the case where batches
+   pass one test each but none passes both: say B = 1 is busy but 7% slower than the fastest, B = 2 is the
+   fastest but 85% busy, and B = 4 is busy but 8% slower. That is "not reached", plateau B = 2.
+   - Why the smallest within 5% and not the fastest batch: differences under 5% are the noise the rule
+     already ignores. "Fastest" would move 43 of the 74 plateau entries in the table, mostly to the largest
+     batch tried (64), for 0.4-5% more throughput at several times the memory and latency. Runs at a plateau batch are *not* at
    steady state, and the record says so.
 
 For OpenJev on vLLM there is no kernel trace, so the busy signal is nvidia-smi's per-GPU utilization, and
