@@ -63,6 +63,8 @@ DRAM = ("dram__bytes_read.sum", "dram__bytes_write.sum")
 TIME = "gpu__time_duration.sum"
 DRAM_PCT = "dram__throughput.avg.pct_of_peak_sustained_elapsed"  # speed of light: DRAM, % of peak
 SM_PCT = "sm__throughput.avg.pct_of_peak_sustained_elapsed"  # speed of light: SM, % of peak
+# tensor-pipe busy, % of peak over the SMs' active cycles (the Modal probe found this name on sm89 and sm90)
+PIPE_PCT = "sm__pipe_tensor_op_hmma_cycles_active.avg.pct_of_peak_sustained_active"
 METRICS = (*TENSOR, *CORE, *DRAM, TIME, DRAM_PCT, SM_PCT)
 NAME = "Kernel Name"
 MARKER = re.compile(r"spin", re.IGNORECASE)  # torch.cuda._sleep's kernel, launched between state lengths
@@ -119,6 +121,9 @@ def clock_control(explicit: str | None = None) -> str:
 
 
 METRICS_LEAN = (*TENSOR, *DRAM, TIME, DRAM_PCT, SM_PCT)  # no SASS instruction counts (CORE)
+METRICS_PIPE = (*METRICS_LEAN, PIPE_PCT)  # lean plus the tensor-pipe utilization
+METRIC_SETS = {"full": METRICS, "lean": METRICS_LEAN, "lean_pipe": METRICS_PIPE}
+KNOWN = frozenset(m for ms in METRIC_SETS.values() for m in ms)
 
 
 @dataclass(frozen=True)
@@ -127,37 +132,57 @@ class Sampling:
 
     ncu_launch_count  profile only the first N kernels of the profiled range that pass the filter (0 = all;
                       ncu --launch-count). The length-axis marker kernels count toward N.
+    ncu_launch_skip   skip the first N such kernels before counting (ncu --launch-skip): profile a window
+                      in the middle of a forward instead of the embedding and the first layers.
     ncu_kernel_regex  profile only kernels whose name matches (ncu --kernel-name regex:...); keep "spin" in
                       it on the length axis, or the markers are filtered out.
     ncu_metrics       "full" (default: METRICS) or "lean" (METRICS_LEAN: drops the CUDA-core SASS
                       instruction counts, which ncu collects by instrumenting the kernel, so FLOPs are then
-                      tensor-core only)."""
+                      tensor-core only), or "lean_pipe" (lean plus the tensor-pipe utilization PIPE_PCT)."""
 
     launch_count: int = 0
     kernel_regex: str = ""
     lean: bool = False
+    launch_skip: int = 0
+    pipe: bool = False
 
     @property
     def sampled(self) -> bool:
         """True when not every kernel is profiled, so totals and busy share would undercount."""
-        return self.launch_count > 0 or bool(self.kernel_regex)
+        return self.launch_count > 0 or self.launch_skip > 0 or bool(self.kernel_regex)
+
+    @property
+    def metrics(self) -> str:
+        """The `ncu_metrics` name of this sampling's metric list."""
+        return "lean_pipe" if self.pipe else "lean" if self.lean else "full"
 
 
 def sampling(settings: Mapping[str, object]) -> Sampling:
     """The `Sampling` a run's settings ask for."""
-    count = settings.get("ncu_launch_count", 0)
-    if isinstance(count, bool) or not isinstance(count, int | float | str):
-        raise TypeError(f"ncu_launch_count must be a number, not {count!r}")
-    n = int(float(count))
-    if n < 0:
-        raise ValueError(f"ncu_launch_count must be >= 0, not {n}")
+    n, skip = _count(settings, "ncu_launch_count"), _count(settings, "ncu_launch_skip")
     regex = str(settings.get("ncu_kernel_regex", "") or "")
     if regex:
         re.compile(regex)  # fail before booking a GPU
     metrics = str(settings.get("ncu_metrics", "full")).strip().lower()
-    if metrics not in ("full", "lean"):
-        raise ValueError(f"ncu_metrics must be 'full' or 'lean', not {metrics!r}")
-    return Sampling(launch_count=n, kernel_regex=regex, lean=metrics == "lean")
+    if metrics not in METRIC_SETS:
+        raise ValueError(f"ncu_metrics must be one of {', '.join(METRIC_SETS)}, not {metrics!r}")
+    return Sampling(
+        launch_count=n,
+        kernel_regex=regex,
+        lean=metrics != "full",
+        launch_skip=skip,
+        pipe=metrics == "lean_pipe",
+    )
+
+
+def _count(settings: Mapping[str, object], key: str) -> int:
+    value = settings.get(key, 0)
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        raise TypeError(f"{key} must be a number, not {value!r}")
+    n = int(float(value))
+    if n < 0:
+        raise ValueError(f"{key} must be >= 0, not {n}")
+    return n
 
 
 def args(clock: str | None = None, sample: Sampling | None = None) -> tuple[str, ...]:
@@ -166,8 +191,9 @@ def args(clock: str | None = None, sample: Sampling | None = None) -> tuple[str,
     clock = clock_control(clock)
     base: tuple[str, ...] = BASE_ARGS
     if sample is not None and sample != Sampling():
-        metrics = METRICS_LEAN if sample.lean else METRICS
-        base = (*BASE_ARGS[:-1], ",".join(metrics))  # BASE_ARGS ends with the metric list
+        base = (*BASE_ARGS[:-1], ",".join(METRIC_SETS[sample.metrics]))  # BASE_ARGS ends with the metric list
+        if sample.launch_skip:
+            base = (*base, "--launch-skip", str(sample.launch_skip))
         if sample.launch_count:
             base = (*base, "--launch-count", str(sample.launch_count))
         if sample.kernel_regex:
@@ -193,7 +219,7 @@ def parse_named(text: str) -> list[tuple[str, dict[str, float]]]:
         for name, val in zip(header, r, strict=True):
             if name == NAME:
                 kernel = val
-            elif name in METRICS:
+            elif name in KNOWN:
                 try:
                     values[name] = float(val.replace(",", ""))
                 except ValueError:
@@ -234,7 +260,7 @@ def breakdown(kernels: Sequence[tuple[str, Mapping[str, float]]], prefix: str = 
         m[f"{p}kernels"] = float(len(ks))
         m[f"{p}dram_gbs"] = sum(_dram(k) for k in ks) / ns if ns > 0 else float("nan")  # bytes/ns = GB/s
         m[f"{p}tflops"] = sum(_flops(k) for k in ks) / ns / 1e3 if ns > 0 else float("nan")
-        for key, metric in (("dram_pct", DRAM_PCT), ("sm_pct", SM_PCT)):
+        for key, metric in (("dram_pct", DRAM_PCT), ("sm_pct", SM_PCT), ("tensor_pct", PIPE_PCT)):
             if ns > 0 and any(metric in k for k in ks):
                 m[f"{p}{key}"] = sum(k.get(metric, 0.0) * k.get(TIME, 0.0) for k in ks) / ns
     return m
@@ -337,3 +363,68 @@ def summarize_named(
 
 def _busy(m: Mapping[str, float], timed_ms: float) -> float:
     return m["roofline_hw_kernel_ms"] / timed_ms if timed_ms > 0 else float("nan")
+
+
+# ---- steady state: the counters of forwards at the pair's steady-state batch (benchmarks/steady_ncu.py) ----
+
+STEADY = "steady_ncu"
+
+
+def _weighted(kernels: Sequence[Mapping[str, float]], metric: str) -> float:
+    """Time-weighted mean of `metric` over the kernels that report it (nan when none does)."""
+    ks = [k for k in kernels if metric in k]
+    ns = sum(k.get(TIME, 0.0) for k in ks)
+    return sum(k[metric] * k.get(TIME, 0.0) for k in ks) / ns if ns > 0 else float("nan")
+
+
+def summarize_steady(
+    kernels: Sequence[tuple[str, Mapping[str, float]]], run: Mapping[str, float], *, sampled: bool = False
+) -> Metrics:
+    """`steady_ncu_*` from the profiled kernels of forwards at the steady-state batch.
+
+    Over the profiled kernels' own time (ncu's clocks): achieved TFLOP/s and DRAM GB/s, the measured
+    intensity (FLOPs / DRAM bytes), and the time-weighted speed-of-light percentages (SM, DRAM, tensor pipe).
+    `sm_bound_share` is the share of kernel time in kernels whose SM % is at least their DRAM %. Against the
+    GPU's spec peaks (`steady_ncu_peak_tflops` / `_peak_gbs` in `run`, written by the benchmark): % of peak
+    FLOP/s and bandwidth, the ridge (FLOP/byte) and intensity / ridge. Per kernel class: `breakdown`. With
+    `sampled`, totals are for the sampled window only (`steady_ncu_sampled` = 1); rates and shares are still
+    per profiled kernel."""
+    ks = [k for name, k in kernels if not MARKER.search(name)]
+    if not ks:
+        raise ValueError("no profiled kernels in the ncu log (did the profiler range run?)")
+    ns = sum(k.get(TIME, 0.0) for k in ks)
+    fl, by = sum(_flops(k) for k in ks), sum(_dram(k) for k in ks)
+    tensor = sum(k.get(m, 0.0) for k in ks for m in TENSOR)
+    nan = float("nan")
+
+    def ratio(a: float, b: float) -> float:
+        return a / b if b > 0 else nan
+
+    tflops, gbs = ratio(fl, ns * 1e3), ratio(by, ns)  # FLOP/ns / 1e3 = TFLOP/s; bytes/ns = GB/s
+    peak_tf, peak_gbs = run.get(f"{STEADY}_peak_tflops", nan), run.get(f"{STEADY}_peak_gbs", nan)
+    ridge = ratio(peak_tf * 1e3, peak_gbs)  # TFLOP/s * 1e12 / (GB/s * 1e9)
+    intensity = ratio(fl, by)
+    sm_bound = sum(k.get(TIME, 0.0) for k in ks if k.get(SM_PCT, 0.0) >= k.get(DRAM_PCT, 0.0))
+    m: Metrics = {
+        f"{STEADY}_intensity": intensity,
+        f"{STEADY}_ridge": ridge,
+        f"{STEADY}_intensity_over_ridge": ratio(intensity, ridge),
+        f"{STEADY}_sm_pct": _weighted(ks, SM_PCT),
+        f"{STEADY}_dram_pct": _weighted(ks, DRAM_PCT),
+        f"{STEADY}_sm_bound_share": ratio(sm_bound, ns),
+        f"{STEADY}_tflops": tflops,
+        f"{STEADY}_dram_gbs": gbs,
+        f"{STEADY}_flop_peak_pct": 100 * ratio(tflops, peak_tf),
+        f"{STEADY}_bw_peak_pct": 100 * ratio(gbs, peak_gbs),
+        f"{STEADY}_tensor_share": ratio(tensor, fl),
+        f"{STEADY}_gflop": fl / 1e9,
+        f"{STEADY}_dram_mb": by / 1e6,
+        f"{STEADY}_kernels": float(len(ks)),
+        f"{STEADY}_kernel_ms": ns / 1e6,
+    }
+    if any(PIPE_PCT in k for k in ks):  # lean_pipe only; absent, never nan, without it
+        m[f"{STEADY}_tensor_pct"] = _weighted(ks, PIPE_PCT)
+    m |= breakdown([(n, k) for n, k in kernels if not MARKER.search(n)], f"{STEADY}_")
+    if sampled:
+        m[f"{STEADY}_sampled"] = 1.0
+    return m

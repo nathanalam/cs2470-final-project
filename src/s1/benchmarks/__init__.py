@@ -6,4 +6,5 @@ from . import imajev as imajev
 from . import jeval as jeval
 from . import roofline as roofline
 from . import shape_sweep as shape_sweep
+from . import steady_ncu as steady_ncu
 from . import vl_batch as vl_batch
