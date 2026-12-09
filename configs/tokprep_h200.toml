@@ -1,3 +1,4 @@
+# NOT RUN (2026-12-09): dropped for budget under the $330 Modal cap; only tokprep_h100.toml ran.
 # Inline vs overlapped host prep (chat template, tokenize, pad, pin) on the H200, for one dense and two MoE models,
 # all six runs in one Modal container so the host CPU is the same for every before/after pair (see the Modal
 # host-CPU confound). LFM2-8B-A1B was host-bound with inline prep (kernel_busy 0.88-0.93 at B = 32, 128 tokens)
