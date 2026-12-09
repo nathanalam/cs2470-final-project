@@ -37,6 +37,7 @@ def test_single_gpu_models_are_ready_and_parallel_ones_planned():
         "laya.english": "laya",
         "kev-4b.hybrid": "kev",
         "kev-4b.qwen3": "kev",
+        "qwen3-8b.zeroshot-vllm": "vllm_offline",
         "bongard-mini": "bongard",
         "semif.direct": "semif",
         "semif.reranker": "semif",
