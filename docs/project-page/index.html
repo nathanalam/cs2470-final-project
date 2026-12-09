@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System One Hardware Bottlenecks</title>
+<meta name="claude:search" content="A research project page for a computer architecture paper that profiles open-weight System One decision models across seven NVIDIA GPUs. It reads like a lab notebook on squared paper, with handwritten headings, headline numbers, roofline and profiling figures, data tables and a BibTeX citation. Similar to academic project pages that accompany an arXiv paper.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap">
+<style>
+/* VOICE: an academic project page, calm and exact, the paper's findings first.
+   IDEA: a page from a lab notebook, after the Freehand project page: squared paper, handwritten headings, a highlighter.
+   PICTURE: the paper's own six figures, each pasted onto the page in a white frame.
+   COLOUR and TYPE: ink on white grid paper, yellow highlighter, one spectrum gradient; Caveat for the hand, Newsreader for the text.
+   LAYOUT: centred hero with authors and links, abstract, headline numbers, one section per finding, tables, cite. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#15181d);--grid:light-dark(#e3ebf6,#20262f);--ink:light-dark(#25282e,#e8eaee);--muted:light-dark(#636872,#a2a8b3);
+  --hair:light-dark(#d5d9df,#353b45);--accent:light-dark(#e5383f,#ff6b70);--fh:light-dark(#d92a5e,#ff6f98);--hl:light-dark(#ffe872,#6b5a12);
+  --fhg:linear-gradient(90deg,#ff8a2a 0%,#ff4a4a 22%,#ff4d8d 42%,#d43dd0 58%,#7a4dff 76%,#3a78ff 100%);
+  --hand:"Caveat","Bradley Hand","Comic Sans MS",cursive;--ui:"Newsreader","Iowan Old Style",Georgia,serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:20px}
+body{margin:0;background:var(--bg);background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:26px 26px;
+  color:var(--ink);font-family:var(--ui);font-size:18px;line-height:1.55;padding:0 20px 100px;-webkit-font-smoothing:antialiased;overflow-x:clip}
+img{max-width:100%}
+p{margin:0}
+a{color:inherit;text-decoration-color:var(--fh);text-underline-offset:3px}
+.w{max-width:1080px;margin-inline:auto}
+.top{padding-top:20px;display:flex;justify-content:space-between;align-items:center;gap:20px;font-family:var(--hand);font-size:26px;font-weight:700;line-height:1}
+.top .gt{background:var(--fhg);-webkit-background-clip:text;background-clip:text;color:transparent}
+.top span:last-child{color:var(--muted);font-weight:500;font-size:22px}
+.hero{padding:clamp(56px,9vh,110px) 0 40px;text-align:center}
+h1{font-family:var(--hand);font-weight:700;font-size:clamp(54px,10vw,120px);line-height:.95;margin:0;transform:rotate(-2deg);text-wrap:balance}
+h1 em{font-style:normal;color:var(--accent);position:relative;display:inline-block;white-space:nowrap;margin-left:.12em}
+h1 em svg{position:absolute;inset:-4% -4% -10% -4%;width:108%;height:114%;overflow:visible;pointer-events:none}
+h1 em ellipse{fill:none;stroke:var(--accent);stroke-width:3.5;vector-effect:non-scaling-stroke;filter:url(#rough)}
+.sub{font-family:var(--hand);font-size:clamp(26px,3.4vw,38px);line-height:1.1;margin-top:40px;color:var(--muted);text-wrap:balance}
+.by{margin-top:30px;font-weight:500;font-size:20px}
+.by small{display:block;font-weight:400;font-size:15.5px;color:var(--muted);margin-top:8px}
+.resources{display:flex;flex-wrap:wrap;justify-content:center;gap:10px 60px;margin-top:30px}
+.resource{display:inline-flex;flex-direction:column;align-items:center;font:700 40px/1 var(--hand);color:var(--ink);text-decoration:none;padding-bottom:4px;min-height:44px}
+.resource span{display:inline-flex;align-items:center;gap:10px}
+.resource .mk{width:28px;height:28px;fill:currentColor;margin-top:4px}
+.resource .st{display:block;width:106%;height:14px;margin-top:-3px;overflow:visible}
+.resource .st path{fill:none;stroke:url(#lg);stroke-width:7;stroke-linecap:round;vector-effect:non-scaling-stroke;transition:stroke-width .2s}
+a.resource:hover{color:var(--fh)} a.resource:hover .st path{stroke-width:10}
+.toc{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 22px;margin-top:34px;font-size:15px;color:var(--muted)}
+.toc a{text-decoration:none;border-bottom:1.5px solid var(--hair);padding:6px 0}
+.toc a:hover{color:var(--ink);border-color:var(--fh)}
+h2{font-family:var(--hand);font-weight:700;font-size:clamp(34px,4.4vw,48px);line-height:1;margin:84px 0 26px;text-align:center;text-wrap:balance}
+h2 span{background:linear-gradient(transparent 55%,var(--hl) 55%);padding-inline:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+h3{font-family:var(--hand);font-weight:700;font-size:clamp(28px,3.4vw,36px);line-height:1;margin:0;text-align:center;text-wrap:balance}
+.tag{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:12.5px;color:var(--muted);text-align:center;margin:8px 0 16px}
+.text{max-width:720px;margin-inline:auto}
+.text p{margin-bottom:14px}
+.text p b{font-weight:600}
+.lead{font-size:19px}
+.notes{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 40px;text-align:center}
+.notes.four{grid-template-columns:repeat(2,minmax(0,1fr));text-align:left;max-width:900px;margin-inline:auto}
+.notes b{display:block;font-family:var(--hand);font-size:32px;line-height:1;color:var(--fh);margin-bottom:8px}
+.notes li{font-size:16.5px}
+.margin{font-weight:600;font-variant-numeric:tabular-nums lining-nums;letter-spacing:-.025em;font-size:clamp(32px,4vw,46px);line-height:1.05;display:flex;flex-wrap:wrap;justify-content:center;text-align:center;gap:28px 60px;margin:60px 0 10px}
+.margin span{display:flex;flex-direction:column;align-items:center;max-width:220px}
+.margin small{display:block;font-size:15px;font-weight:400;letter-spacing:0;line-height:1.35;color:var(--muted);margin-top:8px}
+figure{margin:36px auto 0;max-width:980px}
+.frame{overflow-x:auto;background:#fff;border:1px solid var(--hair);border-radius:8px;padding:16px}
+.frame a{display:block;min-width:640px;line-height:0}
+.frame img{display:block;width:100%;height:auto}
+figcaption{max-width:760px;margin:12px auto 0;text-align:center;color:var(--muted);font-size:15px;line-height:1.45}
+figcaption b{color:var(--ink);font-weight:600}
+.hint{display:none;text-align:center;font-size:13px;color:var(--muted);margin-top:8px}
+.case{margin-top:72px}
+.case .text{margin-top:24px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:760px;font-size:13.5px;line-height:1.35;font-variant-numeric:tabular-nums;border-bottom:1.5px solid var(--ink);background:var(--bg)}
+caption{caption-side:bottom;text-align:left;color:var(--muted);font-size:13px;padding-top:10px}
+th,td{text-align:left;padding:7px 14px 7px 0;white-space:nowrap;vertical-align:top}
+thead th{font-weight:500;color:var(--muted);font-size:12.5px;border-top:1.5px solid var(--ink);border-bottom:1px solid var(--ink)}
+tbody tr+tr td{border-top:1px solid var(--hair)}
+td:first-child{font-weight:600;font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:12.5px}
+.num{text-align:right}
+tr.pair td{color:var(--fh)}
+.tblt{font-size:15px;font-weight:600;margin:40px 0 4px}
+.tblt span{font-weight:400;color:var(--muted)}
+.closing{font-family:var(--hand);font-weight:700;font-size:clamp(30px,3.8vw,44px);line-height:1.1;text-align:center;max-width:24em;margin:56px auto 0;transform:rotate(-1deg);text-wrap:balance}
+.closing i{font-style:normal;color:var(--fh)}
+.closing i:first-of-type{color:var(--accent)}
+.cite{text-align:center}
+pre{margin:0;display:inline-block;text-align:left;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:13px;line-height:1.6;background:var(--bg)}
+.copy{display:block;margin:10px auto 0;font:500 14px var(--ui);color:var(--muted);background:none;border:0;padding:12px 4px;cursor:pointer;text-decoration:underline;text-decoration-color:var(--fh);text-underline-offset:3px;min-height:44px}
+details{max-width:820px;margin:26px auto 0}
+summary{cursor:pointer;text-align:center;font-family:var(--hand);font-size:28px;font-weight:700;padding:8px;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:" +";color:var(--fh)} details[open] summary::after{content:" \2212"}
+ol.refs{font-size:14.5px;color:var(--muted);padding-left:2.4em;margin:12px 0 0}
+ol.refs li{margin-bottom:6px;padding-left:4px}
+:focus-visible{outline:2px solid var(--fh);outline-offset:3px}
+@media (max-width:760px){.notes,.notes.four{grid-template-columns:minmax(0,1fr)}.frame{padding:10px}.hint{display:block}h2{margin-top:64px}.margin{gap:24px 36px}}
+@media (prefers-reduced-motion:reduce){.resource .st path{transition:none}}
+@page{size:letter;margin:14mm 14mm 16mm}
+@media print{
+  :root{color-scheme:light}
+  body{font-size:11pt;padding:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .toc,.copy,.hint{display:none}
+  .hero{padding:24px 0 8px}
+  h1{font-size:64px}
+  h2{margin:28px 0 14px;font-size:30px;break-after:avoid}
+  h3{break-after:avoid}
+  .tag{break-after:avoid}
+  figure{margin-top:12px;break-inside:avoid}
+  .frame{padding:8px;overflow:visible}.frame a{min-width:0}
+  .case{margin-top:24px;break-before:page}
+  .text p{orphans:3;widows:3}
+  .notes li,.margin span{break-inside:avoid}
+  .scroll{overflow:visible}
+  table{min-width:0;font-size:8.5pt;break-inside:avoid}
+  th,td{padding:4px 8px 4px 0;white-space:normal}
+  details>*:not(summary){display:block}
+  summary::after{content:""}
+  a{text-decoration:none}
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <linearGradient id="lg" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#ffc42e"/><stop offset=".2" stop-color="#ff8a2a"/><stop offset=".45" stop-color="#ff4d8d"/><stop offset=".7" stop-color="#7a4dff"/><stop offset="1" stop-color="#22c3f3"/></linearGradient>
+  <filter id="rough" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="3.2"/></filter>
+</defs></svg>
+
+<div class="w">
+<p class="top"><span class="gt">System One, profiled</span><span>CS 2470R · Harvard</span></p>
+
+<header class="hero">
+  <h1>No decode, still not <em>compute-bound<svg viewBox="0 0 200 100" preserveAspectRatio="none" aria-hidden="true"><ellipse cx="100" cy="50" rx="97" ry="45"/></svg></em></h1>
+  <p class="sub">Characterizing Hardware Bottlenecks in Open-Source System One Decision Models</p>
+  <p class="by">Nathan Alam &nbsp;·&nbsp; Noa Schwartz<small>Harvard University, CS 2470R: Advanced Computer Architecture &nbsp;·&nbsp; December 2026</small></p>
+  <div class="resources" role="group" aria-label="Project resources">
+    <a class="resource" href="https://docs.google.com/document/d/1IcnaCKliYQGqOXc7s2N3tRIvZdreYI24vCCTexP6gjg/edit" target="_blank" rel="noopener"><span><svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm0 2.5L17.5 8H14zM8 12h8v1.6H8zm0 3.5h8v1.6H8zm0-7h4v1.6H8z"/></svg>Paper</span><svg class="st" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><path d="M2 6 C 25 2, 55 9, 98 4"/></svg></a>
+    <a class="resource" href="https://github.com/noas-ark/cs2470-final-project" target="_blank" rel="noopener"><span><svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg>Code</span><svg class="st" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><path d="M2 5 C 30 9, 60 1, 98 6"/></svg></a>
+  </div>
+  <nav class="toc" aria-label="Sections">
+    <a href="#abstract">Abstract</a><a href="#edge">Edge L4</a><a href="#wall">Overhead wall</a><a href="#software">Software stack</a><a href="#sharing">State sharing</a><a href="#multimodal">Multimodal</a><a href="#implications">Implications</a><a href="#tables">Tables</a><a href="#cite">Cite</a>
+  </nav>
+</header>
+
+<main>
+<h2 id="abstract"><span>Abstract</span></h2>
+<div class="text lead">
+  <p>“System One” decision models, popularized by TypeSafe AI’s Jev and followed by dozens of open-weight reimplementations, replace autoregressive token generation with a single prefill pass whose logits directly yield calibrated probabilities over choices, binary predicates, or ordinal scores. Because autoregressive decoding is fundamentally memory-bandwidth bound, the prevailing thesis is that eliminating decode shifts inference into the compute-bound regime that modern datacenter GPUs exploit efficiently.</p>
+  <p>We test this hypothesis through a systematic microarchitectural characterization of 15 open-weight decision models and zero-shot controls across seven NVIDIA GPU platforms (L4, L40S, A100 PCIe/SXM4, A10G, H100, H200, and B200) using an analytic FLOP/byte cost model, CUDA event instrumentation, CUPTI tracing, Nsight Systems GPU counters, and sampled Nsight Compute kernel profiling.</p>
+  <p>We find that prefill-only inference does not automatically reach the compute roof: on an edge L4 (ridge 256 FLOP/B), single-request workloads reach 48–74% of the attainable roof and latency tracks compulsory DRAM weight traffic (0.5–36.2 GB/question). On HBM datacenter GPUs, however, batch-1 decisions hit a severe host launch-overhead wall (7–14% of roof; 31–75 ms fixed floor). Controlled H100-vs.-H200 bandwidth isolation (1.41× DRAM bandwidth at matched compute) yields only 1.02–1.11× kernel speedup, confirming that neither dense nor sparse MoE models saturate HBM bandwidth at batch 1. Instead, CUDA graphs, fused scan/DeltaNet kernels, shape warming (eliminating a 35 ms cuDNN plan-building penalty), overlapped tokenization, steady-state batching, and multi-question state sharing (10–16× latency reduction at Q=32 via avoided work) govern real-world efficiency.</p>
+  <p style="font-size:15px;color:var(--muted)"><b style="color:var(--ink)">Index terms:</b> System One decision models, GPU profiling, roofline analysis, host overhead, prefill inference.</p>
+</div>
+
+<h2><span>What we contribute</span></h2>
+<ul class="notes four">
+  <li><b>A taxonomy and a roofline</b>Four inference paradigms (single-pass vocab softmax, pointer/marker heads, two-pass state-fork and encoder-decoder, multimodal vision-language prefill) and an exact, hardware-calibrated FLOP/compulsory-byte cost model (<code>s1.flops</code>), verified against Hugging Face safetensors totals and measured BF16 GEMM/DRAM ceilings on every GPU.</li>
+  <li><b>The datacenter overhead wall</b>Edge L4 latency follows compulsory DRAM traffic (48–74% of roof); batch-1 decisions on H100/H200/B200 hit a software launch wall (7–14%). The H100/H200 pair (matched 666–676 TFLOP/s, 1.41× DRAM bandwidth) shows batch-1 prefill is neither memory- nor compute-bound at short states: H200 gives 1.02–1.11×, because small kernels reach 12–27% of peak DRAM bandwidth.</li>
+  <li><b>What the software stack decides</b>CUDA graphs (6× on Laya; a 2.7× cliff past Kev-4B’s 768-token bucket), fused Mamba2/DeltaNet kernels (11× at 2K tokens), a 35 ms host cuDNN shape-planning penalty, overlapped tokenization for steady-state batching (B*), and multi-question state sharing (10–16× at Q=32, from avoided FLOPs, not higher SM utilization).</li>
+  <li><b>Served and multimodal workloads</b>OpenJev-27B under vLLM up to concurrency 128 (steady state at C*=8: 6.77 q/s on H100, 7.03 on H200, 12.60 on B200) and LiquidAI’s multimodal d1-3B on ImajevBench: 1024 px images add ~1,783 tokens and 1.81–1.96× latency over equal-length text (43–47% in SigLIP2), pushing intensity further into the compute-bound regime.</li>
+</ul>
+
+<figure>
+  <div class="frame"><a href="fig1.png" target="_blank" rel="noopener" aria-label="Open figure 1 at full resolution"><img src="fig1.png" width="2047" height="832" alt="Left: the four open System One inference architectures. Right: the five-layer profiling stack from analytic FLOP/byte accounting down to sampled Nsight Compute."></a></div>
+  <p class="hint">Scroll sideways inside a figure · Tap it to enlarge</p>
+  <figcaption><b>Fig. 1.</b> Taxonomy of the four open-weight System One inference architectures evaluated (left) and our five-layer profiling stack spanning analytic FLOP/byte accounting, CUDA event timing, CUPTI steady-state batching, Nsight Systems 10 kHz GPU counters, and sampled Nsight Compute kernel profiling (right).</figcaption>
+</figure>
+
+<h2><span>15 models, seven GPUs</span></h2>
+<p class="margin"><span>48–74%<small>of the roof on an edge L4, batch 1</small></span><span>7–14%<small>of the roof on H100 / H200, batch 1</small></span><span>1.02–1.11×<small>H200 over H100 for 1.41× the bandwidth</small></span><span>10–16×<small>less GPU time per question with a shared state at Q=32</small></span></p>
+
+<h2><span>Background and method</span></h2>
+<div class="text">
+  <p><b>System One vs. autoregressive serving.</b> Conventional LLM inference executes one prefill pass over the prompt followed by dozens to thousands of autoregressive decode steps. In decode, each step reads the entire weight matrix for a single token vector (operational intensity ~1–2 FLOP/byte at batch 1), starving tensor cores and saturating HBM or LPDDR bandwidth. System One decision APIs invert this: given a context state and one or more typed questions (choice, binary noul, or ordinal score), the model performs zero autoregressive steps and emits a temperature-calibrated probability vector directly from prefill logits or a lightweight classification head. Because every prompt token is processed in parallel, arithmetic intensity scales linearly with prompt length, raising the prospect of turning LLM-class models into high-utilization compute-bound workloads.</p>
+  <p><b>Four designs.</b> <i>Single-pass vocab softmax</i> models run a causal decoder over state and question tokens and read option-letter logits through the full LM head, either zero-shot (SemIf controls on Qwen3-8B, Qwen3.5-9B, LFM2-8B-A1B, OLMoE-1B-7B, Granite-4.0-H-Tiny) or fine-tuned (OpenJev-27B, JevK5-9B); with 150K–248K-token vocabularies the head alone costs ~2 GB of BF16 reads per pass. <i>Pointer/marker head</i> models drop the vocab head: Kev-4B merges LoRA adapters onto Qwen3.5-4B or Qwen3-4B with a learned pointer head, and Laya pairs ModernBERT-large (395M) or mmBERT-base (307M) with an MLP over [MASK] tokens. <i>Two-pass state-fork and encoder-decoder</i> designs encode the state once: Elephant-1 forks questions from a shared prefix cache with an FP32 slot head, and Bongard-mini encodes with T5Gemma-2-4B-4B and decodes batches of 8 questions by cross-attention. <i>Multimodal prefill</i> (LiquidAI d1-3B) pairs a SigLIP2-NaFlex 400M vision tower with an LFM2.5-2.6B hybrid text tower and reads answer-slot logits in one pass.</p>
+  <p><b>Harness.</b> <code>s1</code> pins model revisions, dataset commits, serving flags and calibration constants across five benchmarks: <i>jeval</i> (accuracy, 15-bin ECE, Brier and latency on JEVal’s 11,257 questions; seeded 200- and 1,000-question subsets, 2,000 on 4× A10G, invalid answers counted wrong); <i>roofline</i> (200 short natural questions plus a 32–2,048-token state sweep); <i>roofline_q</i> (Q = 1 to 32 questions on one shared state); <i>batch</i> (B = 1 to 64/256 at 128 and 1,024 tokens under inline, pretokenized and CPU-overlapped tokenization); and <i>imajev / vl_batch</i> for d1-3B on ImajevBench v2.0-lite.</p>
+  <p><b>Testbeds and ceilings.</b> We profile on the Harvard Slurm cluster (L4, and 4× A10G PCIe without NVLink, found via <code>nvidia-smi</code> despite mislabeled GRES) and Modal containers (L4, L40S, A100 SXM4/PCIe, H100, H200, B200). Sustained clocks under power caps reach 45–85% of datasheet BF16 peaks, so we calibrate ceilings on each GPU with 2-second BF16/FP32 GEMMs and device-to-device copies before loading weights (Table II).</p>
+  <p><b>Cost model and steady state.</b> For every forward pass recorded by CUDA events (<code>ForwardRecorder</code>), <code>s1.flops</code> computes exact FLOPs (projections; causal, sliding and bidirectional attention; DeltaNet/Mamba2 state updates at 6 FLOPs per element; kept LM-head rows) and compulsory DRAM bytes (weights touched once, with expected active experts E·(1−(1−k/E)^n), plus residuals, KV caches and recurrent states), so operational intensity is a property of model and prompt, not GPU. We cross-check CUPTI traces with Nsight Systems (10 kHz, 32–16,384 tokens) and sampled Nsight Compute (first 199 kernels per question). A model’s steady-state batch B* is the smallest batch with kernel_busy ≥ 0.95 beyond which no larger batch improves decisions/s by ≥ 5% (C*=8 for vLLM via ≥ 95% per-GPU utilization).</p>
+</div>
+
+<section class="case" id="edge">
+  <h2><span>On an edge L4, latency follows the bytes</span></h2>
+  <p class="tag">L4 24 GB · 200 JEVal questions · batch 1 · 11 models</p>
+  <figure>
+    <div class="frame"><a href="fig2.png" target="_blank" rel="noopener" aria-label="Open figure 2 at full resolution"><img src="fig2.png" width="2047" height="791" alt="Left: accuracy versus GPU milliseconds per question on L4. Right: compulsory DRAM gigabytes read per question for each model."></a></div>
+    <figcaption><b>Fig. 2.</b> NVIDIA L4 edge baseline (200 JEVal questions, batch 1). (a) Accuracy versus GPU ms/question (log scale); hollow triangle shows Granite-4.0-H-Tiny after installing fused Mamba2 kernels. (b) Compulsory DRAM bytes read per question, highlighting the 2-pass penalty on Elephant-1 and near-dense traffic on MoE models.</figcaption>
+  </figure>
+  <div class="text">
+    <p>Accuracy trades off with GPU time per question: 75.5% for elephant-1 (225 ms/q), 70.5% for jevk5-9b (156 ms/q) and 65.0–65.5% for kev-4b (66–89 ms/q), while compact encoders (laya) run in 15–20 ms/q at 35–44% (truncated to 512/1024 tokens). On the high-ridge L4 (256 FLOP/B), every decision-trained model sits below or near the ridge (105–291 FLOP/B, 48–74% of the attainable roof), so latency tracks compulsory DRAM bytes.</p>
+    <p><b>Two passes and FP32 heads double the I/O.</b> elephant-1 reads 36.2 GB per question against 16.0 GB for single-pass jevk5-9b on the same Qwen3.5-9B backbone, because it reads every weight twice and keeps its 248K-row LM head in FP32 (120 FLOP/B). <b>Vocab heads</b> add ~2 GB of BF16 reads per pass to inspect a few letter logits; kev-4b’s pointer head removes that, cutting kev-4b.qwen3 to 7.4 GB (66 ms/q). <b>MoE sparsity saves FLOPs, not bytes:</b> lfm2-8b-a1b and olmoe-1b-7b activate 1.1–1.4B parameters per token, but ~250 prompt tokens touch nearly all 32–64 experts, moving 13.7–16.7 GB (as much as dense Qwen3-8B’s 15.3 GB) for a 1.5–1.7× speedup. granite4-h-tiny shows a 1,710 ms outlier without fused Mamba2 kernels, falling to ~208 ms on Modal L4 once they are installed.</p>
+  </div>
+</section>
+
+<section class="case" id="wall">
+  <h2><span>On H100 and H200, batch 1 hits an overhead wall</span></h2>
+  <p class="tag">L4 vs. H100 vs. H200 · Nsight Systems 32–16K tokens · ncu qwen3-8b @ 2K</p>
+  <figure>
+    <div class="frame"><a href="fig3.png" target="_blank" rel="noopener" aria-label="Open figure 3 at full resolution"><img src="fig3.png" width="2046" height="693" alt="Left: measured rooflines for L4, H100 and H200 with batch-1 runs far below the H100 roof. Middle: H200 over H100 kernel speedup stays between 1.02 and 1.11 across state lengths, below the 1.41 bandwidth ratio. Right: kernel classes for qwen3-8b with their share of time and DRAM utilization."></a></div>
+    <figcaption><b>Fig. 3.</b> Datacenter overhead wall and controlled bandwidth isolation. (a) Measured rooflines on L4, H100, and H200 showing batch-1 natural runs stranded at 7–14% on H100/H200 versus 72% peak in kernel time at 16K tokens. (b) Nsight Systems kernel-time speedup (H200/H100) remains 1.02–1.11× across 32–16K tokens. (c) Sampled Nsight Compute (199 kernels, qwen3-8b @ 2K) shows even norm/elementwise kernels reach ≤50% DRAM peak.</figcaption>
+  </figure>
+  <div class="text">
+    <p>From L4 to H100, measured BF16 compute rises 11.3× and DRAM bandwidth 12.9×, yet batch-1 end-to-end speedups are only 1.4–2.6× (CUDA-graphed kev-4b.hybrid reaches 6.4×; laya.english regresses 3×). Models at 48–74% of the L4 roof fall to 7–14% of the H100 and H200 roofs (kev-4b.hybrid 28–35%). For qwen3-8b on H100, reading 16 GB at 2,980 GB/s takes ~5 ms and the math at 666 TFLOP/s ~7 ms, yet a forward pass takes 61.8 ms: ~50 ms of launch and framework overhead.</p>
+    <p><b>The controlled pair rules out bandwidth.</b> The H200 has 1.41× the H100’s bandwidth at matched compute, so a bandwidth-bound workload should speed up ~1.4×. From 32 to 16,384 tokens, kernel time improves only 1.02–1.11×: qwen3-8b 1.02–1.10×, qwen35-9b 1.04–1.11×, and even low-intensity MoE models (lfm2-8b-a1b 1.08–1.10×, olmoe-1b-7b 1.06–1.09×). DRAM read utilization stays at 12–27% of peak on H100 (7–20% on H200); MoE expert GEMMs have too few tokens per expert at batch 1 and reach 23–33% tensor pipe activity. In sampled ncu on qwen3-8b at 2,048 tokens, GEMM (53% of kernel time, 795 TFLOP/s, 90% SM) and attention (5%) scale 1.01×, while elementwise (38%) and norm (4%) kernels run at 46–50% of H100 DRAM peak and scale 1.13× (1.06× overall). With host gaps removed and states at 16,384 tokens, dense models become compute-bound in kernel time (qwen3-8b 485 / 495 TFLOP/s on H100 / H200, ~72% of measured peak).</p>
+  </div>
+</section>
+
+<section class="case" id="software">
+  <h2><span>The software stack sets batch-1 latency</span></h2>
+  <p class="tag">CUDA graphs · cuDNN shape plans · host CPU · B* batching · OpenJev-27B on vLLM</p>
+  <figure>
+    <div class="frame"><a href="fig4.png" target="_blank" rel="noopener" aria-label="Open figure 4 at full resolution"><img src="fig4.png" width="2047" height="758" alt="Left: batch-1 wall time split into GPU kernel time and host overhead for several models and settings. Right: OpenJev-27B throughput versus concurrency on several GPUs, flattening at concurrency 8."></a></div>
+    <figcaption><b>Fig. 4.</b> (a) Batch-1 wall time split into GPU kernel duration and host/launch overhead, illustrating CUDA graph cliffs (Kev-4B), graph speedup (Laya), cold cuDNN shape planning (Qwen3-8B), and host CPU sensitivity (Qwen3.5-9B). (b) OpenJev-27B concurrency scaling (1,000 JEVal questions), saturating at steady state C*=8.</figcaption>
+  </figure>
+  <div class="text">
+    <p><b>CUDA graphs and shape buckets.</b> On laya.english (128 tokens, H100 Zen 3), eager execution spends 87% of its 35.2 ms wall time launching ~1,159 kernels for 4.4 ms of GPU work; CUDA graphs cut wall time 6.0× to 5.9 ms and remove host-CPU variance (5.7 vs. 5.9 ms across Sapphire Rapids and Zen 3, against 13.9 vs. 35.2 ms eager). Past kev-4b.hybrid’s 768-token graph bucket, a 2.9× cliff appears at 1,024 tokens (27.7 ms with 2 graph replays to 80.4 ms with 1 replay plus ~994 eager kernels, for ~2 ms more GPU work).</p>
+    <p><b>Unseen attention shapes.</b> On sm90+ GPUs, a new shape triggers host-side cuDNN SDPA plan compilation: on qwen3-8b (512 tokens, H100) cold shapes add ~35 ms of host time (75.0 vs. 40.0 ms) with identical 25.4–25.5 ms kernels. In laya, forcing CUTLASS over cuDNN removes the penalty (21.8 vs. 112.7 ms on natural lengths). <b>Host CPU is a hidden variable:</b> B200’s apparent 2.9× gain over H100 on qwen35-9b (91.4 → 31.5 ms) is mostly host time falling from 68 ms (Sapphire Rapids, ~5.6 µs/launch) to 14 ms (Zen 5, ~2.7 µs/launch); kernels speed up only 1.33×.</p>
+    <p><b>Steady-state batching exposes tokenization.</b> On H100 at 128 tokens, lfm2-8b-a1b plateaus at kernel_busy 0.87 (110 dec/s) with inline prep; overlapping CPU tokenization for batch i+1 reaches B*=32 (0.97, 121–123 dec/s; B*=16 and 49 dec/s at 1,024 tokens). Eager expert loops drop it to 87 dec/s (0.66). Served openjev (27B, vLLM, 1,000 questions) reaches steady state at C*=8 on every datacenter GPU (98.1–99.7% util; 2.22 q/s A100 PCIe, 6.77 H100, 7.03 H200, 12.60 B200; accuracy 78.6–78.9%). H200 gains only 4% over H100 while B200 reaches 1.86× H100: once batched, served full-length JEVal is prefill-compute bound.</p>
+  </div>
+</section>
+
+<section class="case" id="sharing">
+  <h2><span>Sharing one state saves work, not utilization</span></h2>
+  <p class="tag">roofline_q · Q = 1..32 · 2,048 state tokens · A100-SXM4 and L4</p>
+  <figure>
+    <div class="frame"><a href="fig5.png" target="_blank" rel="noopener" aria-label="Open figure 5 at full resolution"><img src="fig5.png" width="2046" height="758" alt="Left: normalized GPU milliseconds per question falling with questions per request for state-sharing models, with sawtooth steps for Bongard. Right: achieved TFLOP/s at Q equals 1 and Q equals 32 per model."></a></div>
+    <figcaption><b>Fig. 5.</b> Multi-question state sharing at 2,048 state tokens on A100-SXM4. (a) Normalized GPU ms/question across Q=1..32, showing 10–16× amortization for Kev-4B and Bongard-mini (with batch-of-8 decoder steps at Q=9, 17, 25). (b) Achieved TFLOP/s at Q=1 vs. Q=32 confirms state sharing reduces total FLOPs rather than raising utilization.</figcaption>
+  </figure>
+  <div class="text">
+    <p>State-sharing designs cut GPU ms/question 10–16× at Q=32 (kev-4b.qwen3 0.06×, kev-4b.hybrid 0.08×, bongard-mini 0.10–0.13× on L4 and A100-SXM4, with steps at Q = 9, 17 and 25 where Bongard launches another 8-question decoder pass). semif.direct re-encodes the state per question (0.99–1.01×); laya re-encodes but batches rows (0.25× on A100, 0.74× on L4).</p>
+    <p>Achieved TFLOP/s stays flat or falls from Q=1 to Q=32 (bongard 81.6 → 49.9 TF/s, kev-4b.hybrid 147.4 → 103.6 TF/s on A100), because the small question-only passes have lower intensity than the already-saturated state pass. State sharing wins by avoiding FLOPs (0.06–0.08× FLOPs/question), with the same ~12–16× gain at every GPU ridge point.</p>
+  </div>
+</section>
+
+<section class="case" id="multimodal">
+  <h2><span>An image is a long, compute-bound state</span></h2>
+  <p class="tag">d1-3B · ImajevBench v2.0-lite · vl_batch 384 / 1024 px · L4 and H100</p>
+  <figure>
+    <div class="frame"><a href="fig6.png" target="_blank" rel="noopener" aria-label="Open figure 6 at full resolution"><img src="fig6.png" width="2044" height="763" alt="Left: steady-state milliseconds per decision and activation memory for image, text-filler and text-only arms on L4 and H100. Right: roofline with all arms far to the right of the ridge."></a></div>
+    <figcaption><b>Fig. 6.</b> Multimodal steady-state profiling of d1-3B across image resolutions (384, 1024 px), token-matched text fillers, and text-only (none) arms. (a) Steady-state ms/decision and activation memory footprint on L4 and H100. (b) Steady-state roofline positioning shows all arms remain far right of the ridge (1,558–12,030 FLOP/B).</figcaption>
+  </figure>
+  <div class="text">
+    <p>Images carry the decision signal (71.3% accuracy with images vs. 46.5% without; 78.2% vs. 31.7% on image-only rows) at a steep state cost: a 1 MP image becomes ~1,783 LM tokens through 512 px tiling plus a thumbnail, 30× the ~60-token text prompt (429 vs. 35 ms at batch 1 on L4).</p>
+    <p>At steady state, a 1024 px image costs 52–59× the time of text-only (452.5 vs. 7.7 ms on L4; 45.8 vs. 0.88 ms on H100), and 1.81–1.96× the time and 1.50× the activation memory (216 vs. 144 MB/decision) of a token-matched text filler, with 43–47% of GPU time in the SigLIP2 vision tower. SigLIP2’s dense matmuls and all-pairs patch attention raise intensity further (12,030 vs. 5,219 FLOP/B on H100), keeping every arm compute-bound (365–456 TFLOP/s on H100). Memory pressure is about capacity (OOM on L4 at B=64, 1024 px), not bandwidth.</p>
+  </div>
+</section>
+
+<h2 id="implications"><span>What this means for deployment</span></h2>
+<ul class="notes four">
+  <li><b>Fit 27B on one GPU</b>OpenJev-27B at TP=4 on 4× A10G PCIe without NVLink reaches 0.66 q/s (12.3 s mean latency, 380 Wh for 2,000 questions, 76.8% accuracy). One 80 GB GPU removes the all-reduce stalls: 2.22 q/s on A100 PCIe, 6.77 on H100, 12.60 on B200.</li>
+  <li><b>Size hardware to the regime</b>On edge L4, compact 4B models saturate at small batches (Kev-4B hybrid: 70.9% accuracy, 15 dec/s at B*=8, 128 tokens) and pointer heads beat vocab heads. On datacenter GPUs, H100 → H200 gives ≤4% for OpenJev and ~1.06× for batch-1 kernels; B200 gives 1.86× once batched.</li>
+  <li><b>Fix the host before buying silicon</b>CUDA graphs, padded or warmed attention shapes, fused scan/DeltaNet kernels and CPU-overlapped tokenization recover up to 6× latency and make B* saturation reachable.</li>
+  <li><b>Multimodal pre-training keeps text accuracy</b>LFM2.5-VL-3B against its text-only twin LFM2.5-2.6B (thinking tokens closed): 57.6% vs. 42.4% on ImajevBench text rows and 40.8% vs. 21.4% on JEVal, because reasoning-post-trained text models withhold probability mass from immediate first-token answer letters.</li>
+</ul>
+
+<h2 id="tables"><span>Models and GPUs</span></h2>
+<p class="tblt">Table I. <span>Evaluated open-weight decision models and architectural controls</span></p>
+<div class="scroll"><table>
+  <thead><tr><th>Model</th><th>Backbone / mixer</th><th>Params (active)</th><th>Readout and serving</th><th class="num">Weights</th></tr></thead>
+  <tbody>
+  <tr><td>openjev</td><td>27B Qwen3.5 hybrid</td><td>27B (full)</td><td>Vocab softmax; vLLM + shim</td><td class="num">54.7 GB</td></tr>
+  <tr><td>elephant-1</td><td>Qwen3.5-9B (24 GDN + 8 attn)</td><td>8.95B (6.92B)</td><td>2-pass state-fork; FP32 slot head</td><td class="num">18.8 GB</td></tr>
+  <tr><td>jevk5-9b / qwen35-9b</td><td>Qwen3.5-9B (24 GDN + 8 attn)</td><td>8.95B (6.92B)</td><td>1-pass vocab softmax (T=1.316 / 1.0)</td><td class="num">17.9 / 19.3 GB</td></tr>
+  <tr><td>qwen3-8b.zeroshot</td><td>Qwen3-8B (36 attn layers)</td><td>8.19B (6.95B)</td><td>1-pass vocab softmax (dense ctrl)</td><td class="num">16.4 GB</td></tr>
+  <tr><td>kev-4b.hybrid</td><td>Qwen3.5-4B LoRA (GDN + attn)</td><td>4.21B (3.57B)</td><td>Pointer head; fused Triton + graphs</td><td class="num">9.5 GB</td></tr>
+  <tr><td>kev-4b.qwen3</td><td>Qwen3-4B LoRA (full attn)</td><td>4.02B (3.63B)</td><td>Pointer head; packed eager pass</td><td class="num">8.2 GB</td></tr>
+  <tr><td>lfm2-8b-a1b.zeroshot</td><td>18 short-conv + 6 attn (32E top-4)</td><td>8.34B (1.42B)</td><td>1-pass vocab softmax; grouped_mm</td><td class="num">16.7 GB</td></tr>
+  <tr><td>olmoe-1b-7b.zeroshot</td><td>16 attn (64E top-8)</td><td>6.92B (1.08B)</td><td>1-pass vocab softmax (MoE ctrl)</td><td class="num">13.8 GB</td></tr>
+  <tr><td>granite4-h-tiny.zs</td><td>36 Mamba2 + 4 attn (64E top-6)</td><td>6.94B (1.31B)</td><td>Vocab softmax; fallback vs. fused</td><td class="num">13.9 GB</td></tr>
+  <tr><td>laya.english / multi</td><td>ModernBERT-L / mmBERT-B</td><td>0.40B / 0.31B</td><td>[MASK] MLP head; 512 / 1024 cap</td><td class="num">0.84 / 0.64 GB</td></tr>
+  <tr><td>bongard-mini</td><td>T5Gemma-2-4B-4B enc-dec</td><td>~8B (enc-dec)</td><td>Shared encoder + batch-8 decoder</td><td class="num">15.0 GB</td></tr>
+  <tr><td>d1-3b (eager/comp)</td><td>SigLIP2-400M + LFM2.5-2.6B</td><td>3B (2.6B text)</td><td>1-pass answer slot (no KV cache)</td><td class="num">6.25 GB</td></tr>
+  </tbody>
+</table></div>
+
+<p class="tblt">Table II. <span>Calibrated empirical GPU ceilings vs. datasheet specifications</span></p>
+<div class="scroll"><table>
+  <thead><tr><th>GPU (platform)</th><th class="num">VRAM</th><th class="num">Meas. BF16</th><th class="num">Meas. FP32</th><th class="num">Meas. DRAM BW</th><th class="num">Meas. ridge</th><th class="num">Spec BF16 (% meas.)</th></tr></thead>
+  <tbody>
+  <tr><td>L4 (cluster)</td><td class="num">24 GB</td><td class="num">59.1 TF/s</td><td class="num">12.0 TF/s</td><td class="num">231 GB/s</td><td class="num">256 FLOP/B</td><td class="num">121 TF/s (49%)</td></tr>
+  <tr><td>L4 (Modal)</td><td class="num">24 GB</td><td class="num">54.2 TF/s</td><td class="num">11.4 TF/s</td><td class="num">230 GB/s</td><td class="num">235 FLOP/B</td><td class="num">121 TF/s (45%)</td></tr>
+  <tr><td>L40S (Modal)</td><td class="num">48 GB</td><td class="num">179.4 TF/s</td><td class="num">37.8 TF/s</td><td class="num">650 GB/s</td><td class="num">276 FLOP/B</td><td class="num">362 TF/s (50%)</td></tr>
+  <tr><td>A100 PCIe (Modal)</td><td class="num">80 GB</td><td class="num">229.9 TF/s</td><td class="num">18.1 TF/s</td><td class="num">1,701 GB/s</td><td class="num">135 FLOP/B</td><td class="num">312 TF/s (74%)</td></tr>
+  <tr><td>A100 SXM4 (Modal)</td><td class="num">80 GB</td><td class="num">259.0 TF/s</td><td class="num">18.9 TF/s</td><td class="num">1,733 GB/s</td><td class="num">150 FLOP/B</td><td class="num">312 TF/s (83%)</td></tr>
+  <tr class="pair"><td>H100 HBM3 (Modal)</td><td class="num">80 GB</td><td class="num">666–680 TF/s</td><td class="num">51.4 TF/s</td><td class="num">2,980–2,984 GB/s</td><td class="num">224–228 FLOP/B</td><td class="num">989 TF/s (67%)</td></tr>
+  <tr class="pair"><td>H200 HBM3e (Modal)</td><td class="num">141 GB</td><td class="num">676–686 TF/s</td><td class="num">50.9 TF/s</td><td class="num">4,190–4,223 GB/s</td><td class="num">161–162 FLOP/B</td><td class="num">989 TF/s (68%)</td></tr>
+  <tr><td>B200 (Modal)</td><td class="num">180 GB</td><td class="num">1,324 TF/s</td><td class="num">63.2 TF/s</td><td class="num">6,436 GB/s</td><td class="num">206 FLOP/B</td><td class="num">2,250 TF/s (59%)</td></tr>
+  </tbody>
+  <caption>The H100 and H200 rows (in colour) are the controlled pair: matched compute, 1.41× measured DRAM bandwidth.</caption>
+</table></div>
+
+<h2><span>Related work</span></h2>
+<div class="text">
+  <p>Prior analyses establish that autoregressive decode is memory-bandwidth bound while long-sequence prefill is compute-bound (Roofline, Splitwise), motivating phase-disaggregated serving and decode accelerators such as Pistil, which decouples memory streaming from compute across chiplets to sustain &gt;98% memory bandwidth during VMM-dominated decode. Our findings complement Pistil: reasoning SLMs remain decode-bound, while System One models remove decode and expose host launch latency, cuDNN shape planning and kernel fusion as the bottlenecks on general-purpose GPUs. Existing System One work (JEVal, Bongard, Laya, Kev, SemIf, d1) focuses on accuracy, calibration and end-to-end API latency; this is the first cross-architecture, multi-GPU microarchitectural characterization separating memory traffic, host overhead and compute saturation.</p>
+</div>
+
+<h2><span>Conclusion</span></h2>
+<div class="text">
+  <p>Deleting the autoregressive decode loop does not make System One decision models compute-bound. On edge GPUs (L4), single-request latency is governed by compulsory DRAM weight traffic, so pointer heads and single-pass backbones are substantially faster than two-pass or FP32-head designs, and MoE sparsity stops reducing traffic once prompts exceed ~250 tokens. On datacenter HBM GPUs (H100, H200, B200), batch-1 decisions are stranded behind a host launch-overhead wall where extra HBM bandwidth gives only ~1.06–1.11× kernel speedup.</p>
+</div>
+<p class="closing">Realizing the hardware’s efficiency means fixing <i>the software stack</i> first, <i>then</i> the silicon.</p>
+
+<h2><span>Author contributions</span></h2>
+<div class="text">
+  <p><b>Nathan Alam</b> led the Modal multi-GPU orchestration and infrastructure pipeline, fused Mamba2 kernel integration for Granite-4.0, the batching and host-tokenization overlap sweeps, and host CPU / launch-overhead characterization. <b>Noa Schwartz</b> led model catalog pinning and architectural instrumentation (<code>s1.flops</code> and <code>ForwardRecorder</code>), cluster L4/A10G baseline profiling, steady-state batch design, multimodal vl_batch instrumentation, and comparative analysis against zero-shot LLM prefill baselines. Both authors contributed equally to experimental design, data verification and writing.</p>
+</div>
+
+<h2 id="cite"><span>Cite</span></h2>
+<div class="cite">
+<pre id="bib">@techreport{alam2026systemone,
+  title       = {Characterizing Hardware Bottlenecks in Open-Source
+                 System One Decision Models},
+  author      = {Alam, Nathan and Schwartz, Noa},
+  institution = {Harvard University, CS 2470R: Advanced Computer Architecture},
+  year        = {2026},
+  month       = dec
+}</pre>
+<button type="button" class="copy" id="copy">Copy citation</button>
+</div>
+
+<details open>
+  <summary>References</summary>
+  <ol class="refs">
+    <li>TypeSafe AI, “Introducing Jev: A System One Decision Model,” Sep. 2026.</li>
+    <li>OpenAI, “Introducing the Decisions API for Structured Low-Latency Classification,” Sep. 2026.</li>
+    <li>Jev Ecosystem Survey, “Jev in the Wild: A Data-Driven Analysis of the Jev Model’s Functionality, Applications and Ecosystem,” 2026.</li>
+    <li>P. Patel et al., “Splitwise: Efficient Generative LLM Inference Using Phase Splitting,” in Proc. ISCA, 2024.</li>
+    <li>T. Dao et al., “FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning,” in Proc. ICLR, 2024.</li>
+    <li>C. Xiang et al., “JEVal: Evaluating Calibrated System One Decision Models Across 10 Domains,” arXiv:2610.03935, Oct. 2026.</li>
+    <li>TypeSafe Community, “System One Models Architecture Guide: Encoders, Diffusion, and Prefill Heads,” Oct. 2026.</li>
+    <li>T. Lee, “SemIf: Zero-Shot Semantic Decision Readouts for Causal Language Models,” GitHub TheoLeeCJ/SemIf, 2026.</li>
+    <li>J. Palmer, “Kev-4B: LoRA-Adapted Pointer Decision Heads on Hybrid and Attention Backbones,” Hugging Face jaredpalmer/kev-4b, 2026.</li>
+    <li>ConvAI Innovations, “Laya: Fast Encoder-Based System One Classification Models,” Hugging Face convaiinnovations/laya, 2026.</li>
+    <li>AgentBull, “Bongard: Training Machine Intuition with Shared Encoder-Decoder Architectures,” Hugging Face AgentBull/bongard-mini, 2026.</li>
+    <li>Liquid AI, “d1-3B &amp; LFM2.5-VL: Multimodal Single-Pass Decision Models,” Hugging Face LiquidAI/d1-3B, Nov. 2026.</li>
+    <li>S. Williams, A. Waterman, and D. Patterson, “Roofline: An Insightful Visual Performance Model for Multicore Architectures,” Commun. ACM, vol. 52, no. 4, pp. 65–76, 2009.</li>
+    <li>M. J. Adiletta et al., “Pistil – A Decoupled Pipeline Architecture for Sustained Memory Bandwidth across a 20-Chiplet 2.5D SiP for Edge SLM Inference,” Harvard Univ., 2026.</li>
+    <li>Qwen Team, “Qwen3 &amp; Qwen3.5 Technical Reports: Gated DeltaNet Hybrid and Dense Architectures,” 2025–2026.</li>
+    <li>N. Muennighoff et al., “OLMoE: Open Mixture-of-Experts Language Models,” arXiv:2409.02060, 2024.</li>
+    <li>IBM Granite Team, “Granite 4.0 Hybrid Mamba-2 / Transformer Mixture-of-Experts Models,” Hugging Face ibm-granite/granite-4.0-h-tiny, 2026.</li>
+    <li>BaseLabs &amp; OmniJev, “Elephant-1: Block-Bidirectional State-Forking for Decision Inference,” Hugging Face baselabs/elephant-1, 2026.</li>
+    <li>OpenJev Contributors, “OpenJev-27B: Open-Weight System One Serving via vLLM,” Hugging Face openjev/openjev, 2026.</li>
+    <li>NVIDIA Corp., “Nsight Systems and Nsight Compute Profiling Guides (CUDA 13.0 / 13.3),” 2026.</li>
+  </ol>
+</details>
+</main>
+</div>
+
+<script>
+{
+  const btn = document.getElementById('copy');
+  btn.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(document.getElementById('bib').textContent); btn.textContent = 'Copied'; }
+    catch (e) { btn.textContent = 'Select the text above to copy'; }
+    setTimeout(() => { btn.textContent = 'Copy citation'; }, 2000);
+  });
+}
+</script>
+</body>
+</html>
