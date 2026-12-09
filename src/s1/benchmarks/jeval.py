@@ -8,6 +8,10 @@ reported separately (accuracy of the most likely level, and MAE of the expected 
 Settings (all optional):
     jeval_limit        questions to run, 0 = all     default 0
     jeval_seed         seed for the --limit sample   default 0
+    jeval_subset       "roofline": ask the roofline benchmark's natural-length subset instead, picked by
+                       roofline_limit / _seed / _max_tokens / _max_options / _tokenizer_file, so a model
+                       without profiling hooks (OpenJev) answers the same questions. jeval_limit must be 0
+                                                     default ""
     jeval_concurrency  requests in flight            default 8
     jeval_warmup       answer the sample once, untimed, before measuring    default false
                        (excludes one-time costs: kernel compilation, CUDA graph capture. The model's
@@ -26,7 +30,7 @@ from pathlib import Path
 from typing import Protocol
 
 from ..record import Metrics, summarize
-from ..registry import Settings, benchmark, get_bool, get_int, warmup
+from ..registry import Settings, benchmark, get_bool, get_int, get_str, warmup
 
 REPO = "carlosxiang/JEVal"
 REVISION = "5d0253c34cf5e371b3ae99c21f0a7170d7289f63"  # pinned so results stay comparable
@@ -184,6 +188,14 @@ def evaluate(model: DecisionModel, rows: Sequence[Row], concurrency: int = 8) ->
 
 def sample(settings: Settings) -> list[Row]:
     rows = load_rows()
+    if subset := get_str(settings, "jeval_subset", ""):
+        if subset != "roofline":
+            raise ValueError(f'jeval_subset must be "roofline" or unset, got {subset!r}')
+        if get_int(settings, "jeval_limit", 0):
+            raise ValueError('jeval_subset = "roofline" picks its own rows: leave jeval_limit at 0')
+        from . import roofline  # noqa: PLC0415 (roofline imports this module)
+
+        return roofline.subset(rows, roofline.token_counter(settings), settings)
     if limit := get_int(settings, "jeval_limit", 0):
         rows = random.Random(get_int(settings, "jeval_seed", 0)).sample(rows, min(limit, len(rows)))
     return rows

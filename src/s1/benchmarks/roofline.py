@@ -297,7 +297,7 @@ def metrics(
 
 def select(settings: Settings) -> tuple[list[jeval.Row], list[jeval.Row], list[int]]:
     """(timed rows, warm-up rows, each timed row's state length or [] in natural mode)."""
-    counter = _counter(settings)
+    counter = token_counter(settings)
     warmup = get_int(settings, "roofline_warmup", 8)
     if f"grid_{LENGTH_AXIS}" not in settings:
         rows = subset(jeval.load_rows(), counter, settings)
@@ -375,7 +375,7 @@ def forward(f: Mapping[str, object]) -> flops.Forward:
     )
 
 
-def _counter(settings: Settings) -> FittingCounter:
+def token_counter(settings: Settings) -> FittingCounter:
     path = get_str(settings, "roofline_tokenizer_file", "")
     return FileTokenCounter(str(env.resolve_path(path))) if path else WordCounter()
 
