@@ -60,8 +60,9 @@ memory cost is mostly the 0.85 GB of vision weights, plus the vision activations
 
 Short answer: a picture does make d1-3B's state much bigger and its decisions much more expensive per
 decision, and it uses more activation memory per decision. But it does not push the model toward
-memory-bound. With or without a picture, every steady-state point is compute-bound, far right of the ridge on
-both GPUs, and the picture moves it further right. The accuracy premise is not supported, with a confound (see A).
+memory-bound. With or without a picture, steady-state points reach 63-73% of the L4's measured bf16 peak and
+365-456 TFLOP/s on the H100, and the picture raises modeled FLOP/byte further. Modeled FLOP/byte is not measured intensity: for the text models,
+Nsight Compute measured 5-21x less (see Roofline below). The accuracy premise is not supported, with a confound (see A).
 
 ### B. d1-3B on ImajevBench (L4, `results/20261120-142445-7427749f`, `-142920-33a46b0b`)
 
@@ -113,9 +114,15 @@ the two. On the L4, the 1024 px image arm ran out of memory at B = 64 (recorded 
   (216 vs 5 MB per decision at 1024 px). It is capacity, not bandwidth: the L4's only OOM was the 1024 px image
   arm at B = 64. There is still no KV cache: d1 does one prefill pass and caches nothing.
 - **Roofline:** measured ridges are 245 (Modal L4) and 227 (H100) FLOP/byte (`results/roofline_findings.md`).
-  Every steady-state point is 1,558-12,030, so **all arms are compute-bound**. The picture raises FLOP/byte
-  further (H100 1024 px: 12,030 vs 5,219 for the same LM length), as predicted: bidirectional attention over
-  ~1k patches per tile, plus dense matmuls. So the modality does not move d1-3B toward memory-bound.
+  Every steady-state point is 1,558-12,030 FLOP/byte by the `s1.flops` cost model. That model counts compulsory
+  bytes only (weights, cache, residual stream once), so it is a lower bound on traffic and an upper bound on
+  intensity. Experiment 3's Nsight Compute counters (`results/roofline_findings.md`) measured 5-21x lower
+  intensity than the model for qwen3-8b and lfm2-8b-a1b: 157-375 FLOP/byte on the H100, 126-360 on the L4, near
+  or below the ridge, because eager kernels write activations through DRAM. d1-3B was not measured with ncu, so
+  its absolute position against the ridge is unknown; do not read the modeled numbers against the ridge.
+  The direction holds: the picture raises modeled FLOP/byte (H100 1024 px: 12,030 vs 5,219 for the same LM
+  length), as predicted: bidirectional attention over ~1k patches per tile, plus dense matmuls. So the
+  modality does not move d1-3B toward memory-bound.
   Achieved FLOP/s at B* is 36-41 TFLOP/s on the L4 (63-73% of its measured bf16 peak, ~57 TFLOP/s) and 365-456 on the H100.
   The H100's best is the image arm at 1024 px, the most compute-dense work here. Its weaker point is
   utilization: the image path leaves 9-13% of wall time idle. That is likely the host-to-device copy of
