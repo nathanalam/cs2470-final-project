@@ -53,7 +53,8 @@ h3{font-family:var(--hand);font-weight:700;font-size:clamp(28px,3.4vw,36px);line
 .tag{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:12.5px;color:var(--muted);text-align:center;margin:8px 0 16px}
 .text{max-width:720px;margin-inline:auto}
 .text p{margin-bottom:14px}
-.text p b{font-weight:600}
+.text p b,.text li b{font-weight:600}
+.text ul{padding-left:1.2em;margin:0 0 14px}.text li{margin-bottom:8px}
 .lead{font-size:19px}
 .notes{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 40px;text-align:center}
 .notes.four{grid-template-columns:repeat(2,minmax(0,1fr));text-align:left;max-width:900px;margin-inline:auto}
@@ -132,7 +133,7 @@ ol.refs li{margin-bottom:6px;padding-left:4px}
 <p class="top"><span class="gt">System One, profiled</span><span>CS 2470R · Harvard</span></p>
 
 <header class="hero">
-  <h1>No decode, still not <em>compute-bound<svg viewBox="0 0 200 100" preserveAspectRatio="none" aria-hidden="true"><ellipse cx="100" cy="50" rx="97" ry="45"/></svg></em></h1>
+  <h1>Decision models are <em>prefill<svg viewBox="0 0 200 100" preserveAspectRatio="none" aria-hidden="true"><ellipse cx="100" cy="50" rx="97" ry="45"/></svg></em></h1>
   <p class="sub">Characterizing Hardware Bottlenecks in Open-Source System One Decision Models</p>
   <p class="by">Nathan Alam &nbsp;·&nbsp; Noa Schwartz<small>Harvard University, CS 2470R: Advanced Computer Architecture &nbsp;·&nbsp; December 2026</small></p>
   <div class="resources" role="group" aria-label="Project resources">
@@ -140,118 +141,140 @@ ol.refs li{margin-bottom:6px;padding-left:4px}
     <a class="resource" href="https://github.com/noas-ark/cs2470-final-project" target="_blank" rel="noopener"><span><svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg>Code</span><svg class="st" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><path d="M2 5 C 30 9, 60 1, 98 6"/></svg></a>
   </div>
   <nav class="toc" aria-label="Sections">
-    <a href="#abstract">Abstract</a><a href="#edge">Edge L4</a><a href="#wall">Overhead wall</a><a href="#software">Software stack</a><a href="#sharing">State sharing</a><a href="#multimodal">Multimodal</a><a href="#implications">Implications</a><a href="#tables">Tables</a><a href="#cite">Cite</a>
+    <a href="#abstract">Summary</a><a href="#edge">Edge L4</a><a href="#wall">Overhead wall</a><a href="#software">Software stack</a><a href="#sharing">State sharing</a><a href="#multimodal">Multimodal</a><a href="#implications">Implications</a><a href="#tables">Tables</a><a href="#cite">Cite</a>
   </nav>
 </header>
 
 <main>
-<h2 id="abstract"><span>Abstract</span></h2>
+<h2 id="abstract"><span>Summary</span></h2>
 <div class="text lead">
-  <p>“System One” decision models, popularized by TypeSafe AI’s Jev and followed by dozens of open-weight reimplementations, replace autoregressive token generation with a single prefill pass whose logits directly yield calibrated probabilities over choices, binary predicates, or ordinal scores. Because autoregressive decoding is fundamentally memory-bandwidth bound, the prevailing thesis is that eliminating decode shifts inference into the compute-bound regime that modern datacenter GPUs exploit efficiently.</p>
-  <p>We test this hypothesis through a systematic microarchitectural characterization of 15 open-weight decision models and zero-shot controls across seven NVIDIA GPU platforms (L4, L40S, A100 PCIe/SXM4, A10G, H100, H200, and B200) using an analytic FLOP/byte cost model, CUDA event instrumentation, CUPTI tracing, Nsight Systems GPU counters, and sampled Nsight Compute kernel profiling.</p>
-  <p>We find that prefill-only inference does not automatically reach the compute roof: on an edge L4 (ridge 256 FLOP/B), single-request workloads reach 48–74% of the attainable roof and latency tracks compulsory DRAM weight traffic (0.5–36.2 GB/question). On HBM datacenter GPUs, however, batch-1 decisions hit a severe host launch-overhead wall (7–14% of roof; 31–75 ms fixed floor). Controlled H100-vs.-H200 bandwidth isolation (1.41× DRAM bandwidth at matched compute) yields only 1.02–1.11× kernel speedup, confirming that neither dense nor sparse MoE models saturate HBM bandwidth at batch 1. Instead, CUDA graphs, fused scan/DeltaNet kernels, shape warming (eliminating a 35 ms cuDNN plan-building penalty), overlapped tokenization, steady-state batching, and multi-question state sharing (10–16× latency reduction at Q=32 via avoided work) govern real-world efficiency.</p>
-  <p style="font-size:15px;color:var(--muted)"><b style="color:var(--ink)">Index terms:</b> System One decision models, GPU profiling, roofline analysis, host overhead, prefill inference.</p>
+  <p>A System One decision model reads a state and a question, runs one forward pass over all of those tokens, and reads out a single answer, such as the probabilities of options A through D. It never writes an answer token by token. On a GPU, that makes it an LLM doing prefill and nothing else.</p>
+  <p>Ordinary LLM serving is slowed by decode, the token-by-token phase that is limited by memory bandwidth. Dropping decode should make these models compute-bound. We tested that on 15 open-weight decision models and zero-shot controls, across seven NVIDIA GPUs from the L4 to the B200.</p>
+  <ul>
+    <li>On the low-bandwidth L4 at batch 1, latency follows how many bytes of weights a model reads. This is the one place where memory bandwidth is the limit.</li>
+    <li>On H100, H200 and B200 at batch 1, the GPU mostly waits for the host CPU to launch kernels. Models reach 7–14% of the roofline.</li>
+    <li>The H200 has the H100’s compute and 1.41× its bandwidth, but runs these kernels only 1.02–1.11× faster. Extra bandwidth buys almost nothing.</li>
+    <li>What helps is on the host side: CUDA graphs, fused kernels, warmed attention shapes, tokenizing the next batch while the GPU works, batching to the steady state, and sharing one encoded state across many questions.</li>
+  </ul>
 </div>
 
-<h2><span>What we contribute</span></h2>
+<h2><span>Four kinds of decision model</span></h2>
+<div class="text">
+  <p>Every model we tested answers in one or two passes with no decoding, but they get there in four different ways. They differ in how much work sits after the backbone, and in whether standard serving software such as vLLM can run them.</p>
+</div>
 <ul class="notes four">
-  <li><b>A taxonomy and a roofline</b>Four inference paradigms (single-pass vocab softmax, pointer/marker heads, two-pass state-fork and encoder-decoder, multimodal vision-language prefill) and an exact, hardware-calibrated FLOP/compulsory-byte cost model (<code>s1.flops</code>), verified against Hugging Face safetensors totals and measured BF16 GEMM/DRAM ceilings on every GPU.</li>
-  <li><b>The datacenter overhead wall</b>Edge L4 latency follows compulsory DRAM traffic (48–74% of roof); batch-1 decisions on H100/H200/B200 hit a software launch wall (7–14%). The H100/H200 pair (matched 666–676 TFLOP/s, 1.41× DRAM bandwidth) shows batch-1 prefill is neither memory- nor compute-bound at short states: H200 gives 1.02–1.11×, because small kernels reach 12–27% of peak DRAM bandwidth.</li>
-  <li><b>What the software stack decides</b>CUDA graphs (6× on Laya; a 2.7× cliff past Kev-4B’s 768-token bucket), fused Mamba2/DeltaNet kernels (11× at 2K tokens), a 35 ms host cuDNN shape-planning penalty, overlapped tokenization for steady-state batching (B*), and multi-question state sharing (10–16× at Q=32, from avoided FLOPs, not higher SM utilization).</li>
-  <li><b>Served and multimodal workloads</b>OpenJev-27B under vLLM up to concurrency 128 (steady state at C*=8: 6.77 q/s on H100, 7.03 on H200, 12.60 on B200) and LiquidAI’s multimodal d1-3B on ImajevBench: 1024 px images add ~1,783 tokens and 1.81–1.96× latency over equal-length text (43–47% in SigLIP2), pushing intensity further into the compute-bound regime.</li>
+  <li><b>Vocabulary softmax</b>State and question go through the backbone in one prefill pass. The normal language-model head scores the whole vocabulary at the last position, and we keep only the option letters. OpenJev-27B, JevK5-9B, and the zero-shot controls (Qwen3-8B, Qwen3.5-9B, LFM2-8B-A1B, OLMoE-1B-7B, Granite-4.0-H-Tiny).</li>
+  <li><b>Pointer or marker head</b>No vocabulary head. A small MLP reads the hidden state at an option marker or a [MASK] token. Kev-4B (LoRA on Qwen3.5-4B or Qwen3-4B) and Laya (ModernBERT-large or mmBERT-base encoders).</li>
+  <li><b>Two passes over a shared state</b>Pass 1 encodes the state once and caches it. Pass 2 runs a batch of questions against the cache. Elephant-1 forks questions from a shared prefix cache; Bongard-mini is a T5Gemma encoder-decoder that decodes 8 questions at a time.</li>
+  <li><b>Image plus text</b>LiquidAI d1-3B. A SigLIP2 vision tower turns the image into tokens, and an LFM2.5 text tower reads them with the text in one pass.</li>
 </ul>
 
 <figure>
-  <div class="frame"><a href="fig1.png" target="_blank" rel="noopener" aria-label="Open figure 1 at full resolution"><img src="fig1.png" width="2047" height="832" alt="Left: the four open System One inference architectures. Right: the five-layer profiling stack from analytic FLOP/byte accounting down to sampled Nsight Compute."></a></div>
+  <div class="frame"><a href="fig1.png" target="_blank" rel="noopener" aria-label="Open figure 1 at full resolution"><img src="fig1.png" width="2047" height="832" alt="Left: the four kinds of decision model. Right: the profiling stack from an analytic FLOP and byte count down to sampled Nsight Compute."></a></div>
   <p class="hint">Scroll sideways inside a figure · Tap it to enlarge</p>
-  <figcaption><b>Fig. 1.</b> Taxonomy of the four open-weight System One inference architectures evaluated (left) and our five-layer profiling stack spanning analytic FLOP/byte accounting, CUDA event timing, CUPTI steady-state batching, Nsight Systems 10 kHz GPU counters, and sampled Nsight Compute kernel profiling (right).</figcaption>
+  <figcaption><b>Fig. 1.</b> Left: the four kinds of decision model. Right: the profiling stack, from an analytic count of FLOPs and bytes down to Nsight Compute counters on individual kernels.</figcaption>
 </figure>
 
 <h2><span>15 models, seven GPUs</span></h2>
-<p class="margin"><span>48–74%<small>of the roof on an edge L4, batch 1</small></span><span>7–14%<small>of the roof on H100 / H200, batch 1</small></span><span>1.02–1.11×<small>H200 over H100 for 1.41× the bandwidth</small></span><span>10–16×<small>less GPU time per question with a shared state at Q=32</small></span></p>
+<p class="margin"><span>48–74%<small>of the roof on an L4, batch 1</small></span><span>7–14%<small>of the roof on H100 and H200, batch 1</small></span><span>1.02–1.11×<small>H200 over H100, for 1.41× the bandwidth</small></span><span>10–16×<small>less GPU time per question when 32 questions share a state</small></span></p>
 
-<h2><span>Background and method</span></h2>
+<h2><span>How we measured</span></h2>
 <div class="text">
-  <p><b>System One vs. autoregressive serving.</b> Conventional LLM inference executes one prefill pass over the prompt followed by dozens to thousands of autoregressive decode steps. In decode, each step reads the entire weight matrix for a single token vector (operational intensity ~1–2 FLOP/byte at batch 1), starving tensor cores and saturating HBM or LPDDR bandwidth. System One decision APIs invert this: given a context state and one or more typed questions (choice, binary noul, or ordinal score), the model performs zero autoregressive steps and emits a temperature-calibrated probability vector directly from prefill logits or a lightweight classification head. Because every prompt token is processed in parallel, arithmetic intensity scales linearly with prompt length, raising the prospect of turning LLM-class models into high-utilization compute-bound workloads.</p>
-  <p><b>Four designs.</b> <i>Single-pass vocab softmax</i> models run a causal decoder over state and question tokens and read option-letter logits through the full LM head, either zero-shot (SemIf controls on Qwen3-8B, Qwen3.5-9B, LFM2-8B-A1B, OLMoE-1B-7B, Granite-4.0-H-Tiny) or fine-tuned (OpenJev-27B, JevK5-9B); with 150K–248K-token vocabularies the head alone costs ~2 GB of BF16 reads per pass. <i>Pointer/marker head</i> models drop the vocab head: Kev-4B merges LoRA adapters onto Qwen3.5-4B or Qwen3-4B with a learned pointer head, and Laya pairs ModernBERT-large (395M) or mmBERT-base (307M) with an MLP over [MASK] tokens. <i>Two-pass state-fork and encoder-decoder</i> designs encode the state once: Elephant-1 forks questions from a shared prefix cache with an FP32 slot head, and Bongard-mini encodes with T5Gemma-2-4B-4B and decodes batches of 8 questions by cross-attention. <i>Multimodal prefill</i> (LiquidAI d1-3B) pairs a SigLIP2-NaFlex 400M vision tower with an LFM2.5-2.6B hybrid text tower and reads answer-slot logits in one pass.</p>
-  <p><b>Harness.</b> <code>s1</code> pins model revisions, dataset commits, serving flags and calibration constants across five benchmarks: <i>jeval</i> (accuracy, 15-bin ECE, Brier and latency on JEVal’s 11,257 questions; seeded 200- and 1,000-question subsets, 2,000 on 4× A10G, invalid answers counted wrong); <i>roofline</i> (200 short natural questions plus a 32–2,048-token state sweep); <i>roofline_q</i> (Q = 1 to 32 questions on one shared state); <i>batch</i> (B = 1 to 64/256 at 128 and 1,024 tokens under inline, pretokenized and CPU-overlapped tokenization); and <i>imajev / vl_batch</i> for d1-3B on ImajevBench v2.0-lite.</p>
-  <p><b>Testbeds and ceilings.</b> We profile on the Harvard Slurm cluster (L4, and 4× A10G PCIe without NVLink, found via <code>nvidia-smi</code> despite mislabeled GRES) and Modal containers (L4, L40S, A100 SXM4/PCIe, H100, H200, B200). Sustained clocks under power caps reach 45–85% of datasheet BF16 peaks, so we calibrate ceilings on each GPU with 2-second BF16/FP32 GEMMs and device-to-device copies before loading weights (Table II).</p>
-  <p><b>Cost model and steady state.</b> For every forward pass recorded by CUDA events (<code>ForwardRecorder</code>), <code>s1.flops</code> computes exact FLOPs (projections; causal, sliding and bidirectional attention; DeltaNet/Mamba2 state updates at 6 FLOPs per element; kept LM-head rows) and compulsory DRAM bytes (weights touched once, with expected active experts E·(1−(1−k/E)^n), plus residuals, KV caches and recurrent states), so operational intensity is a property of model and prompt, not GPU. We cross-check CUPTI traces with Nsight Systems (10 kHz, 32–16,384 tokens) and sampled Nsight Compute (first 199 kernels per question). A model’s steady-state batch B* is the smallest batch with kernel_busy ≥ 0.95 beyond which no larger batch improves decisions/s by ≥ 5% (C*=8 for vLLM via ≥ 95% per-GPU utilization).</p>
+  <p><b>Harness.</b> We built <code>s1</code>, which pins model revisions, dataset commits, serving flags and calibration constants so every run can be repeated. It runs five benchmarks: JEVal accuracy, calibration and latency (11,257 questions; we used seeded subsets of 200 to 2,000); a roofline run on 200 short questions plus a state-length sweep from 32 to 2,048 tokens; a questions-per-request sweep (Q = 1 to 32 on one state); a batch sweep (B = 1 to 256); and ImajevBench for d1-3B.</p>
+  <p><b>GPUs.</b> L4 and 4× A10G on the Harvard Slurm cluster; L4, L40S, A100 (PCIe and SXM4), H100, H200 and B200 on Modal. Spec sheets overstate what a GPU sustains, so we measured each one’s BF16 and FP32 matmul speed and DRAM bandwidth before loading any weights (Table II). Measured BF16 came in at 45–83% of spec.</p>
+  <p><b>Profiling.</b> For every forward pass, <code>s1.flops</code> counts the FLOPs and the compulsory DRAM bytes: mostly the weights, read once. That gives each model and prompt an operational intensity that does not depend on the GPU. We then timed passes with CUDA events, traced kernels with CUPTI, sampled GPU counters at 10 kHz with Nsight Systems, and profiled the first 199 kernels of a question with Nsight Compute.</p>
+  <p><b>Steady state.</b> kernel_busy is GPU kernel time divided by wall time. A model’s steady-state batch, B*, is the smallest batch where kernel_busy reaches 0.95 and a bigger batch adds less than 5% throughput. For vLLM serving the same rule gives a concurrency, C*. A model that never reaches 0.95 is host-bound.</p>
 </div>
 
 <section class="case" id="edge">
-  <h2><span>On an edge L4, latency follows the bytes</span></h2>
+  <h2><span>On the L4, latency follows the bytes read</span></h2>
   <p class="tag">L4 24 GB · 200 JEVal questions · batch 1 · 11 models</p>
   <figure>
-    <div class="frame"><a href="fig2.png" target="_blank" rel="noopener" aria-label="Open figure 2 at full resolution"><img src="fig2.png" width="2047" height="791" alt="Left: accuracy versus GPU milliseconds per question on L4. Right: compulsory DRAM gigabytes read per question for each model."></a></div>
-    <figcaption><b>Fig. 2.</b> NVIDIA L4 edge baseline (200 JEVal questions, batch 1). (a) Accuracy versus GPU ms/question (log scale); hollow triangle shows Granite-4.0-H-Tiny after installing fused Mamba2 kernels. (b) Compulsory DRAM bytes read per question, highlighting the 2-pass penalty on Elephant-1 and near-dense traffic on MoE models.</figcaption>
+    <div class="frame"><a href="fig2.png" target="_blank" rel="noopener" aria-label="Open figure 2 at full resolution"><img src="fig2.png" width="2047" height="791" alt="Left: accuracy against GPU milliseconds per question on L4. Right: DRAM gigabytes each model must read per question."></a></div>
+    <figcaption><b>Fig. 2.</b> L4, 200 JEVal questions, batch 1. (a) Accuracy against GPU time per question; the hollow triangle is Granite-4.0-H-Tiny with fused Mamba-2 kernels. (b) DRAM bytes each model must read per question.</figcaption>
   </figure>
   <div class="text">
-    <p>Accuracy trades off with GPU time per question: 75.5% for elephant-1 (225 ms/q), 70.5% for jevk5-9b (156 ms/q) and 65.0–65.5% for kev-4b (66–89 ms/q), while compact encoders (laya) run in 15–20 ms/q at 35–44% (truncated to 512/1024 tokens). On the high-ridge L4 (256 FLOP/B), every decision-trained model sits below or near the ridge (105–291 FLOP/B, 48–74% of the attainable roof), so latency tracks compulsory DRAM bytes.</p>
-    <p><b>Two passes and FP32 heads double the I/O.</b> elephant-1 reads 36.2 GB per question against 16.0 GB for single-pass jevk5-9b on the same Qwen3.5-9B backbone, because it reads every weight twice and keeps its 248K-row LM head in FP32 (120 FLOP/B). <b>Vocab heads</b> add ~2 GB of BF16 reads per pass to inspect a few letter logits; kev-4b’s pointer head removes that, cutting kev-4b.qwen3 to 7.4 GB (66 ms/q). <b>MoE sparsity saves FLOPs, not bytes:</b> lfm2-8b-a1b and olmoe-1b-7b activate 1.1–1.4B parameters per token, but ~250 prompt tokens touch nearly all 32–64 experts, moving 13.7–16.7 GB (as much as dense Qwen3-8B’s 15.3 GB) for a 1.5–1.7× speedup. granite4-h-tiny shows a 1,710 ms outlier without fused Mamba2 kernels, falling to ~208 ms on Modal L4 once they are installed.</p>
+    <p>The L4 is a small, low-power inference GPU (231 GB/s measured, ridge at 256 FLOP/B). At batch 1 every decision-trained model sits below or near the ridge (105–291 FLOP/B, 48–74% of the attainable roof), so latency follows the bytes of weights a model has to read, not the FLOPs it does.</p>
+    <p>Bigger, slower models are more accurate: elephant-1 gets 75.5% at 225 ms per question, jevk5-9b 70.5% at 156 ms, kev-4b 65.0–65.5% at 66–89 ms, and the small laya encoders 35–44% at 15–20 ms. Models of the same size still differ a lot, because of how they are built:</p>
+    <ul>
+      <li><b>Two passes read the weights twice.</b> elephant-1 reads 36.2 GB per question against 16.0 GB for jevk5-9b on the same Qwen3.5-9B backbone. It runs the weights over the state, again for each question, and keeps its 248K-row LM head in FP32.</li>
+      <li><b>A vocabulary head costs ~2 GB per pass</b> just to read a few letter logits. Kev-4B’s pointer head skips it, so kev-4b.qwen3 reads 7.4 GB and answers in 66 ms.</li>
+      <li><b>MoE saves FLOPs, not bytes.</b> lfm2-8b-a1b and olmoe-1b-7b use 1.1–1.4B active parameters per token, but ~250 prompt tokens touch nearly all of their 32–64 experts. They read 13.7–16.7 GB, about as much as dense Qwen3-8B’s 15.3 GB, and are only 1.5–1.7× faster.</li>
+      <li><b>Granite is slow for a software reason.</b> granite4-h-tiny took 1,710 ms, about 10× its neighbours, because its Mamba-2 layers fell back to unfused PyTorch code. With the fused kernels installed it takes ~208 ms on a Modal L4.</li>
+    </ul>
   </div>
 </section>
 
 <section class="case" id="wall">
-  <h2><span>On H100 and H200, batch 1 hits an overhead wall</span></h2>
-  <p class="tag">L4 vs. H100 vs. H200 · Nsight Systems 32–16K tokens · ncu qwen3-8b @ 2K</p>
+  <h2><span>On H100 and H200, the GPU waits for the host</span></h2>
+  <p class="tag">L4 vs. H100 vs. H200 · Nsight Systems 32–16K tokens · Nsight Compute qwen3-8b @ 2K</p>
   <figure>
-    <div class="frame"><a href="fig3.png" target="_blank" rel="noopener" aria-label="Open figure 3 at full resolution"><img src="fig3.png" width="2046" height="693" alt="Left: measured rooflines for L4, H100 and H200 with batch-1 runs far below the H100 roof. Middle: H200 over H100 kernel speedup stays between 1.02 and 1.11 across state lengths, below the 1.41 bandwidth ratio. Right: kernel classes for qwen3-8b with their share of time and DRAM utilization."></a></div>
-    <figcaption><b>Fig. 3.</b> Datacenter overhead wall and controlled bandwidth isolation. (a) Measured rooflines on L4, H100, and H200 showing batch-1 natural runs stranded at 7–14% on H100/H200 versus 72% peak in kernel time at 16K tokens. (b) Nsight Systems kernel-time speedup (H200/H100) remains 1.02–1.11× across 32–16K tokens. (c) Sampled Nsight Compute (199 kernels, qwen3-8b @ 2K) shows even norm/elementwise kernels reach ≤50% DRAM peak.</figcaption>
+    <div class="frame"><a href="fig3.png" target="_blank" rel="noopener" aria-label="Open figure 3 at full resolution"><img src="fig3.png" width="2046" height="693" alt="Left: measured rooflines for L4, H100 and H200 with batch-1 runs far below the H100 roof. Middle: H200 over H100 kernel speedup stays between 1.02 and 1.11 across state lengths, below the 1.41 bandwidth ratio. Right: kernel classes for qwen3-8b with their share of time and DRAM use."></a></div>
+    <figcaption><b>Fig. 3.</b> (a) Measured rooflines for L4, H100 and H200: batch-1 runs sit at 7–14% of the H100 and H200 roofs, while qwen3-8b at 16K tokens reaches 72% in kernel time. (b) H200 over H100 kernel-time speedup from 32 to 16K tokens, against the 1.41× bandwidth ratio. (c) Nsight Compute on qwen3-8b at 2K tokens: each kernel class’s share of time and its DRAM use.</figcaption>
   </figure>
   <div class="text">
-    <p>From L4 to H100, measured BF16 compute rises 11.3× and DRAM bandwidth 12.9×, yet batch-1 end-to-end speedups are only 1.4–2.6× (CUDA-graphed kev-4b.hybrid reaches 6.4×; laya.english regresses 3×). Models at 48–74% of the L4 roof fall to 7–14% of the H100 and H200 roofs (kev-4b.hybrid 28–35%). For qwen3-8b on H100, reading 16 GB at 2,980 GB/s takes ~5 ms and the math at 666 TFLOP/s ~7 ms, yet a forward pass takes 61.8 ms: ~50 ms of launch and framework overhead.</p>
-    <p><b>The controlled pair rules out bandwidth.</b> The H200 has 1.41× the H100’s bandwidth at matched compute, so a bandwidth-bound workload should speed up ~1.4×. From 32 to 16,384 tokens, kernel time improves only 1.02–1.11×: qwen3-8b 1.02–1.10×, qwen35-9b 1.04–1.11×, and even low-intensity MoE models (lfm2-8b-a1b 1.08–1.10×, olmoe-1b-7b 1.06–1.09×). DRAM read utilization stays at 12–27% of peak on H100 (7–20% on H200); MoE expert GEMMs have too few tokens per expert at batch 1 and reach 23–33% tensor pipe activity. In sampled ncu on qwen3-8b at 2,048 tokens, GEMM (53% of kernel time, 795 TFLOP/s, 90% SM) and attention (5%) scale 1.01×, while elementwise (38%) and norm (4%) kernels run at 46–50% of H100 DRAM peak and scale 1.13× (1.06× overall). With host gaps removed and states at 16,384 tokens, dense models become compute-bound in kernel time (qwen3-8b 485 / 495 TFLOP/s on H100 / H200, ~72% of measured peak).</p>
+    <p>Going from an L4 to an H100 gives 11.3× the measured BF16 compute and 12.9× the DRAM bandwidth, but batch-1 decisions get only 1.4–2.6× faster. kev-4b.hybrid, which uses CUDA graphs, is the exception at 6.4×; laya.english gets 3× slower. Models that reached 48–74% of the L4 roof reach 7–14% on the H100 and H200.</p>
+    <p>The time goes to the host. For qwen3-8b on an H100, reading its 16 GB of weights takes ~5 ms and its math ~7 ms, yet one forward pass takes 61.8 ms. About 50 ms is the CPU launching kernels and running framework code while the GPU sits idle.</p>
+    <p><b>More bandwidth does not help.</b> The H100 and H200 have the same compute (666–686 TFLOP/s measured), and the H200 has 1.41× the bandwidth, so a bandwidth-bound workload would run ~1.4× faster on it. From 32 to 16,384 tokens, kernels run only 1.02–1.11× faster, for dense models (qwen3-8b 1.02–1.10×, qwen35-9b 1.04–1.11×) and for MoE models (lfm2-8b-a1b 1.08–1.10×, olmoe-1b-7b 1.06–1.09×). DRAM read use stays at 12–27% of peak on the H100 and 7–20% on the H200.</p>
+    <p><b>Inside the GPU</b> (qwen3-8b, 2,048 tokens): matrix multiplies take 53% of kernel time, run at 795 TFLOP/s with 90% SM use, and gain 1.01× on the H200. Elementwise (38%) and norm (4%) kernels use only 46–50% of DRAM peak and gain 1.13×. They are slow because they are small and launched one at a time, not because of compute or memory. With the host gaps removed and a 16,384-token state, dense models do become compute-bound: qwen3-8b reaches 485 TFLOP/s on the H100 and 495 on the H200, about 72% of measured peak.</p>
   </div>
 </section>
 
 <section class="case" id="software">
-  <h2><span>The software stack sets batch-1 latency</span></h2>
-  <p class="tag">CUDA graphs · cuDNN shape plans · host CPU · B* batching · OpenJev-27B on vLLM</p>
+  <h2><span>Host-side fixes set batch-1 latency</span></h2>
+  <p class="tag">CUDA graphs · cuDNN shape plans · host CPU · tokenization · OpenJev-27B on vLLM</p>
   <figure>
-    <div class="frame"><a href="fig4.png" target="_blank" rel="noopener" aria-label="Open figure 4 at full resolution"><img src="fig4.png" width="2047" height="758" alt="Left: batch-1 wall time split into GPU kernel time and host overhead for several models and settings. Right: OpenJev-27B throughput versus concurrency on several GPUs, flattening at concurrency 8."></a></div>
-    <figcaption><b>Fig. 4.</b> (a) Batch-1 wall time split into GPU kernel duration and host/launch overhead, illustrating CUDA graph cliffs (Kev-4B), graph speedup (Laya), cold cuDNN shape planning (Qwen3-8B), and host CPU sensitivity (Qwen3.5-9B). (b) OpenJev-27B concurrency scaling (1,000 JEVal questions), saturating at steady state C*=8.</figcaption>
+    <div class="frame"><a href="fig4.png" target="_blank" rel="noopener" aria-label="Open figure 4 at full resolution"><img src="fig4.png" width="2047" height="758" alt="Left: batch-1 wall time split into GPU kernel time and host overhead for several models and settings. Right: OpenJev-27B throughput against concurrency on several GPUs, flattening at concurrency 8."></a></div>
+    <figcaption><b>Fig. 4.</b> (a) Batch-1 wall time split into GPU kernel time and host time: the CUDA graph speedup (Laya) and cliff (Kev-4B), cold cuDNN shapes (Qwen3-8B), and host CPU speed (Qwen3.5-9B). (b) OpenJev-27B throughput against vLLM concurrency on 1,000 JEVal questions; it stops rising at 8.</figcaption>
   </figure>
   <div class="text">
-    <p><b>CUDA graphs and shape buckets.</b> On laya.english (128 tokens, H100 Zen 3), eager execution spends 87% of its 35.2 ms wall time launching ~1,159 kernels for 4.4 ms of GPU work; CUDA graphs cut wall time 6.0× to 5.9 ms and remove host-CPU variance (5.7 vs. 5.9 ms across Sapphire Rapids and Zen 3, against 13.9 vs. 35.2 ms eager). Past kev-4b.hybrid’s 768-token graph bucket, a 2.9× cliff appears at 1,024 tokens (27.7 ms with 2 graph replays to 80.4 ms with 1 replay plus ~994 eager kernels, for ~2 ms more GPU work).</p>
-    <p><b>Unseen attention shapes.</b> On sm90+ GPUs, a new shape triggers host-side cuDNN SDPA plan compilation: on qwen3-8b (512 tokens, H100) cold shapes add ~35 ms of host time (75.0 vs. 40.0 ms) with identical 25.4–25.5 ms kernels. In laya, forcing CUTLASS over cuDNN removes the penalty (21.8 vs. 112.7 ms on natural lengths). <b>Host CPU is a hidden variable:</b> B200’s apparent 2.9× gain over H100 on qwen35-9b (91.4 → 31.5 ms) is mostly host time falling from 68 ms (Sapphire Rapids, ~5.6 µs/launch) to 14 ms (Zen 5, ~2.7 µs/launch); kernels speed up only 1.33×.</p>
-    <p><b>Steady-state batching exposes tokenization.</b> On H100 at 128 tokens, lfm2-8b-a1b plateaus at kernel_busy 0.87 (110 dec/s) with inline prep; overlapping CPU tokenization for batch i+1 reaches B*=32 (0.97, 121–123 dec/s; B*=16 and 49 dec/s at 1,024 tokens). Eager expert loops drop it to 87 dec/s (0.66). Served openjev (27B, vLLM, 1,000 questions) reaches steady state at C*=8 on every datacenter GPU (98.1–99.7% util; 2.22 q/s A100 PCIe, 6.77 H100, 7.03 H200, 12.60 B200; accuracy 78.6–78.9%). H200 gains only 4% over H100 while B200 reaches 1.86× H100: once batched, served full-length JEVal is prefill-compute bound.</p>
+    <p>One decision is a small amount of GPU work split across many kernels, and the CPU launches each one. When kernels are short, launch time is a large share of the total. Each fix below cut wall time while the GPU’s math stayed the same, which is how we know the time was on the host.</p>
+    <ul>
+      <li><b>CUDA graphs.</b> laya.english (128 tokens, H100) spends 87% of its 35.2 ms launching ~1,159 kernels for 4.4 ms of GPU work. Capturing them as a CUDA graph cuts it to 5.9 ms, 6.0× faster, and removes most of the difference between host CPUs (5.7 vs 5.9 ms on Sapphire Rapids and Zen 3, against 13.9 vs 35.2 ms eager). A graph only covers the shapes it was captured for: past kev-4b.hybrid’s 768-token bucket, a 1,024-token input runs mostly eager and takes 80.4 ms instead of 27.7 ms.</li>
+      <li><b>Warm attention shapes.</b> On H100 and newer, the first time cuDNN sees an attention shape it builds a plan on the host. For qwen3-8b at 512 tokens that adds ~35 ms (75.0 vs 40.0 ms) on top of the same 25.4–25.5 ms of GPU work. Using CUTLASS attention instead removes it for laya (21.8 vs 112.7 ms).</li>
+      <li><b>Host CPU.</b> The B200 looks 2.9× faster than the H100 on qwen35-9b (91.4 → 31.5 ms). Most of that is host time falling from 68 ms (Sapphire Rapids, ~5.6 µs per launch) to 14 ms (Zen 5, ~2.7 µs per launch). The kernels are only 1.33× faster.</li>
+      <li><b>Tokenize ahead.</b> Batching spreads launch cost over more work, and then CPU tokenization shows up. lfm2-8b-a1b does little GPU work per token, so at 128 tokens on an H100 it stalls at kernel_busy 0.87 (110 decisions/s). Tokenizing batch i+1 while the GPU runs batch i reaches the steady state at B*=32 (0.97, 121–123 decisions/s), and B*=16 (49 decisions/s) at 1,024 tokens. An eager expert loop drops it to 87 decisions/s.</li>
+    </ul>
+    <p><b>Served OpenJev-27B</b> (vLLM, 1,000 JEVal questions) stops gaining throughput at about 8 concurrent requests on every datacenter GPU, with 98.1–99.7% GPU utilization: 2.22 questions/s on A100 PCIe, 6.77 on H100, 7.03 on H200 and 12.60 on B200, at 78.6–78.9% accuracy. Once batched, the H200 is only 4% faster than the H100, while the B200, with more compute, is 1.86× faster. Batched decisions are limited by prefill compute.</p>
   </div>
 </section>
 
 <section class="case" id="sharing">
-  <h2><span>Sharing one state saves work, not utilization</span></h2>
-  <p class="tag">roofline_q · Q = 1..32 · 2,048 state tokens · A100-SXM4 and L4</p>
+  <h2><span>Sharing one state cuts work, not utilization</span></h2>
+  <p class="tag">Q = 1..32 questions per request · 2,048-token state · A100-SXM4 and L4</p>
   <figure>
-    <div class="frame"><a href="fig5.png" target="_blank" rel="noopener" aria-label="Open figure 5 at full resolution"><img src="fig5.png" width="2046" height="758" alt="Left: normalized GPU milliseconds per question falling with questions per request for state-sharing models, with sawtooth steps for Bongard. Right: achieved TFLOP/s at Q equals 1 and Q equals 32 per model."></a></div>
-    <figcaption><b>Fig. 5.</b> Multi-question state sharing at 2,048 state tokens on A100-SXM4. (a) Normalized GPU ms/question across Q=1..32, showing 10–16× amortization for Kev-4B and Bongard-mini (with batch-of-8 decoder steps at Q=9, 17, 25). (b) Achieved TFLOP/s at Q=1 vs. Q=32 confirms state sharing reduces total FLOPs rather than raising utilization.</figcaption>
+    <div class="frame"><a href="fig5.png" target="_blank" rel="noopener" aria-label="Open figure 5 at full resolution"><img src="fig5.png" width="2046" height="758" alt="Left: GPU milliseconds per question falling with questions per request for state-sharing models, with steps for Bongard. Right: achieved TFLOP/s at Q equals 1 and Q equals 32 per model."></a></div>
+    <figcaption><b>Fig. 5.</b> Many questions on one 2,048-token state, A100-SXM4. (a) GPU time per question from Q=1 to 32, relative to Q=1; Bongard-mini steps up at Q=9, 17 and 25 when it adds another 8-question decoder pass. (b) Achieved TFLOP/s at Q=1 and Q=32.</figcaption>
   </figure>
   <div class="text">
-    <p>State-sharing designs cut GPU ms/question 10–16× at Q=32 (kev-4b.qwen3 0.06×, kev-4b.hybrid 0.08×, bongard-mini 0.10–0.13× on L4 and A100-SXM4, with steps at Q = 9, 17 and 25 where Bongard launches another 8-question decoder pass). semif.direct re-encodes the state per question (0.99–1.01×); laya re-encodes but batches rows (0.25× on A100, 0.74× on L4).</p>
-    <p>Achieved TFLOP/s stays flat or falls from Q=1 to Q=32 (bongard 81.6 → 49.9 TF/s, kev-4b.hybrid 147.4 → 103.6 TF/s on A100), because the small question-only passes have lower intensity than the already-saturated state pass. State sharing wins by avoiding FLOPs (0.06–0.08× FLOPs/question), with the same ~12–16× gain at every GPU ridge point.</p>
+    <p>Decision workloads often ask many questions about one state, such as one email. Models that encode the state once cut GPU time per question 10–16× at 32 questions on L4 and A100-SXM4: kev-4b.qwen3 to 0.06× of its single-question time, kev-4b.hybrid to 0.08×, and bongard-mini to 0.10–0.13×. semif.direct re-encodes the state for every question (0.99–1.01×); laya re-encodes it but batches the rows (0.25× on A100, 0.74× on L4).</p>
+    <p>The GPU does not get more efficient while this happens. At 2,048 tokens, achieved TFLOP/s stays flat or falls from Q=1 to Q=32 (bongard 81.6 → 49.9, kev-4b.hybrid 147.4 → 103.6 on A100). Sharing deletes most of each question’s FLOPs, leaving 0.06–0.08× per question, and what is left is small, low-intensity work. The gain is about the same, 12–16×, on every GPU. Batching raises utilization by reusing weights; sharing a state removes work.</p>
   </div>
 </section>
 
 <section class="case" id="multimodal">
-  <h2><span>An image is a long, compute-bound state</span></h2>
-  <p class="tag">d1-3B · ImajevBench v2.0-lite · vl_batch 384 / 1024 px · L4 and H100</p>
+  <h2><span>Images add work but stay compute-bound</span></h2>
+  <p class="tag">d1-3B · ImajevBench v2.0-lite · 384 and 1024 px · L4 and H100</p>
   <figure>
     <div class="frame"><a href="fig6.png" target="_blank" rel="noopener" aria-label="Open figure 6 at full resolution"><img src="fig6.png" width="2044" height="763" alt="Left: steady-state milliseconds per decision and activation memory for image, text-filler and text-only arms on L4 and H100. Right: roofline with all arms far to the right of the ridge."></a></div>
-    <figcaption><b>Fig. 6.</b> Multimodal steady-state profiling of d1-3B across image resolutions (384, 1024 px), token-matched text fillers, and text-only (none) arms. (a) Steady-state ms/decision and activation memory footprint on L4 and H100. (b) Steady-state roofline positioning shows all arms remain far right of the ridge (1,558–12,030 FLOP/B).</figcaption>
+    <figcaption><b>Fig. 6.</b> d1-3B with 384 and 1024 px images, text filler of the same token count, and text only, at steady state. (a) Time and activation memory per decision on L4 and H100. (b) Roofline position: every arm is far right of the ridge (1,558–12,030 FLOP/B).</figcaption>
   </figure>
   <div class="text">
-    <p>Images carry the decision signal (71.3% accuracy with images vs. 46.5% without; 78.2% vs. 31.7% on image-only rows) at a steep state cost: a 1 MP image becomes ~1,783 LM tokens through 512 px tiling plus a thumbnail, 30× the ~60-token text prompt (429 vs. 35 ms at batch 1 on L4).</p>
-    <p>At steady state, a 1024 px image costs 52–59× the time of text-only (452.5 vs. 7.7 ms on L4; 45.8 vs. 0.88 ms on H100), and 1.81–1.96× the time and 1.50× the activation memory (216 vs. 144 MB/decision) of a token-matched text filler, with 43–47% of GPU time in the SigLIP2 vision tower. SigLIP2’s dense matmuls and all-pairs patch attention raise intensity further (12,030 vs. 5,219 FLOP/B on H100), keeping every arm compute-bound (365–456 TFLOP/s on H100). Memory pressure is about capacity (OOM on L4 at B=64, 1024 px), not bandwidth.</p>
+    <p>For d1-3B on ImajevBench, the image carries the answer: 71.3% accuracy with images and 46.5% without (78.2% vs 31.7% on rows that need the image). The cost is length. A 1-megapixel image becomes ~1,783 tokens (512 px tiles plus a thumbnail), 30× the ~60-token text prompt, and batch-1 latency on the L4 goes from 35 to 429 ms.</p>
+    <p>At steady state, a 1024 px image takes 52–59× the time of text alone (452.5 vs 7.7 ms on L4; 45.8 vs 0.88 ms on H100). Against text filler of the same token count it takes 1.81–1.96× the time and 1.50× the activation memory (216 vs 144 MB per decision), and 43–47% of GPU time is in the SigLIP2 vision tower. Its dense matmuls and all-pairs patch attention raise intensity (12,030 vs 5,219 FLOP/B on H100), so every arm stays compute-bound, at 365–456 TFLOP/s on the H100. Memory matters only as capacity: the L4 runs out at B=64 with 1024 px images.</p>
   </div>
 </section>
 
-<h2 id="implications"><span>What this means for deployment</span></h2>
+<h2 id="implications"><span>What to do with this</span></h2>
 <ul class="notes four">
-  <li><b>Fit 27B on one GPU</b>OpenJev-27B at TP=4 on 4× A10G PCIe without NVLink reaches 0.66 q/s (12.3 s mean latency, 380 Wh for 2,000 questions, 76.8% accuracy). One 80 GB GPU removes the all-reduce stalls: 2.22 q/s on A100 PCIe, 6.77 on H100, 12.60 on B200.</li>
-  <li><b>Size hardware to the regime</b>On edge L4, compact 4B models saturate at small batches (Kev-4B hybrid: 70.9% accuracy, 15 dec/s at B*=8, 128 tokens) and pointer heads beat vocab heads. On datacenter GPUs, H100 → H200 gives ≤4% for OpenJev and ~1.06× for batch-1 kernels; B200 gives 1.86× once batched.</li>
-  <li><b>Fix the host before buying silicon</b>CUDA graphs, padded or warmed attention shapes, fused scan/DeltaNet kernels and CPU-overlapped tokenization recover up to 6× latency and make B* saturation reachable.</li>
-  <li><b>Multimodal pre-training keeps text accuracy</b>LFM2.5-VL-3B against its text-only twin LFM2.5-2.6B (thinking tokens closed): 57.6% vs. 42.4% on ImajevBench text rows and 40.8% vs. 21.4% on JEVal, because reasoning-post-trained text models withhold probability mass from immediate first-token answer letters.</li>
+  <li><b>Buy compute, not bandwidth</b>The H200’s extra bandwidth gave 4% more OpenJev throughput and ~1.06× faster batch-1 kernels. The B200’s extra compute gave 1.86× once batched. Compare GPUs on compute per dollar, measured at steady state.</li>
+  <li><b>Fix the host first</b>CUDA graphs, warmed or CUTLASS attention shapes, fused scan and DeltaNet kernels, and tokenizing ahead recover up to 6× latency, and let models reach their steady-state batch.</li>
+  <li><b>Fit the model on one GPU</b>OpenJev-27B split across 4× A10G with no NVLink runs at 0.66 questions/s (12.3 s mean latency, 380 Wh for 2,000 questions, 76.8% accuracy). On one 80 GB GPU it runs at 2.22 (A100 PCIe), 6.77 (H100) and 12.60 (B200).</li>
+  <li><b>Edge GPUs are different</b>On the L4, bytes read set latency, so pointer heads and single-pass designs win, and small models saturate early: Kev-4B hybrid reaches 70.9% accuracy and 15 decisions/s at B*=8 with 128-token states.</li>
 </ul>
+<div class="text" style="margin-top:26px">
+  <p>Vision pre-training did not hurt text decisions. With thinking turned off, LFM2.5-VL-3B scores 57.6% on ImajevBench text rows and 40.8% on JEVal, against 42.4% and 21.4% for its text-only twin LFM2.5-2.6B. The text model was post-trained to reason first, so it puts little probability on answering with a letter straight away.</p>
+</div>
 
 <h2 id="tables"><span>Models and GPUs</span></h2>
 <p class="tblt">Table I. <span>Evaluated open-weight decision models and architectural controls</span></p>
@@ -291,14 +314,14 @@ ol.refs li{margin-bottom:6px;padding-left:4px}
 
 <h2><span>Related work</span></h2>
 <div class="text">
-  <p>Prior analyses establish that autoregressive decode is memory-bandwidth bound while long-sequence prefill is compute-bound (Roofline, Splitwise), motivating phase-disaggregated serving and decode accelerators such as Pistil, which decouples memory streaming from compute across chiplets to sustain &gt;98% memory bandwidth during VMM-dominated decode. Our findings complement Pistil: reasoning SLMs remain decode-bound, while System One models remove decode and expose host launch latency, cuDNN shape planning and kernel fusion as the bottlenecks on general-purpose GPUs. Existing System One work (JEVal, Bongard, Laya, Kev, SemIf, d1) focuses on accuracy, calibration and end-to-end API latency; this is the first cross-architecture, multi-GPU microarchitectural characterization separating memory traffic, host overhead and compute saturation.</p>
+  <p>Roofline analysis and Splitwise established that LLM decode is limited by memory bandwidth and long prefill by compute. That led to serving systems that split the two phases, and to decode accelerators such as Pistil, which streams weights across chiplets to keep memory bandwidth above 98%. Decision models drop decode, so on general-purpose GPUs their limits move to kernel launches, cuDNN shape planning and missing kernel fusion. Earlier work on System One models (JEVal, Bongard, Laya, Kev, SemIf, d1) reports accuracy, calibration and API latency. We are not aware of earlier work that profiles them across architectures and GPUs to separate memory traffic, host overhead and compute.</p>
 </div>
 
 <h2><span>Conclusion</span></h2>
 <div class="text">
-  <p>Deleting the autoregressive decode loop does not make System One decision models compute-bound. On edge GPUs (L4), single-request latency is governed by compulsory DRAM weight traffic, so pointer heads and single-pass backbones are substantially faster than two-pass or FP32-head designs, and MoE sparsity stops reducing traffic once prompts exceed ~250 tokens. On datacenter HBM GPUs (H100, H200, B200), batch-1 decisions are stranded behind a host launch-overhead wall where extra HBM bandwidth gives only ~1.06–1.11× kernel speedup.</p>
+  <p>Removing decode does not on its own make decision models compute-bound. On the L4, latency follows the weights each model must read, so pointer heads and single-pass designs beat two-pass and FP32-head designs, and MoE models read nearly all their experts once a prompt passes ~250 tokens. On H100, H200 and B200 at batch 1, the GPU waits on the host, and extra HBM bandwidth speeds kernels up only 1.02–1.11×. Once the host side is fixed and requests are batched, decisions are limited by prefill compute.</p>
 </div>
-<p class="closing">Realizing the hardware’s efficiency means fixing <i>the software stack</i> first, <i>then</i> the silicon.</p>
+<p class="closing">Prefill on the GPU, but different <i>around</i> the GPU.</p>
 
 <h2><span>Author contributions</span></h2>
 <div class="text">
