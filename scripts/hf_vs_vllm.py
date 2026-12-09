@@ -69,11 +69,11 @@ def fmt(v: float, digits: int = 1) -> str:
 def throughput_table(recs: Sequence[RunRecord]) -> str:
     rows: list[str] = [
         "| Stack | GPU | State | B* (rule) | kernel_busy | Decisions/s | TFLOP/s (wall, incl. pad) "
-        "| Useful TFLOP/s | % of 677 | Padding | Run |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Useful TFLOP/s | % of 677 | Useful TFLOP/s in kernel time | Padding | Run |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     speed: dict[tuple[str, str, int], float] = {}
-    for r in sorted(recs, key=lambda r: (stack_of(r), gpu_of(r))):
+    for r in sorted(recs, key=lambda r: (stack_of(r), gpu_of(r), min(grid(r) or [0]))):
         for length, pts in sorted(grid(r).items()):
             st = rs.steady(pts, length)
             if st is None or st.at is None:
@@ -84,10 +84,13 @@ def throughput_table(recs: Sequence[RunRecord]) -> str:
             speed[(stack_of(r), gpu_of(r), length)] = dps
             rule = f"{st.at} ({'B*' if st.b_star is not None else 'plateau'})"
             busy = fmt(m.get("kernel_busy", math.nan), 2)
+            in_kernels = useful / m.get("kernel_busy", math.nan)
             rows.append(
                 f"| {stack_of(r)} | {gpu_of(r)} | {length} | {rule} | {busy} "
                 f"| {fmt(dps)} | {fmt(m.get('tflops_wall', math.nan), 0)} | {fmt(useful, 0)} "
-                f"| {fmt(100 * useful / CEILING, 0)}% | {fmt(100 * m.get('padding', math.nan), 0)}% "
+                f"| {fmt(100 * useful / CEILING, 0)}% "
+                f"| {fmt(in_kernels, 0)} ({fmt(100 * in_kernels / CEILING, 0)}%) "
+                f"| {fmt(100 * m.get('padding', math.nan), 0)}% "
                 f"| {r.run_id} |"
             )
     rows += ["", "| Stack | State | H100 dec/s | H200 dec/s | H200/H100 |", "|---|---|---|---|---|"]
@@ -106,7 +109,7 @@ def throughput_table(recs: Sequence[RunRecord]) -> str:
 def curves(recs: Sequence[RunRecord]) -> str:
     """Decisions/s and kernel_busy at every batch size (the full sweeps)."""
     out: list[str] = []
-    for r in sorted(recs, key=lambda r: (gpu_of(r), stack_of(r))):
+    for r in sorted(recs, key=lambda r: (gpu_of(r), stack_of(r), min(grid(r) or [0]))):
         for length, pts in sorted(grid(r).items()):
             cells = [
                 f"B{b}: {fmt(m.get('decisions_per_s', math.nan))} ({fmt(m.get('kernel_busy', math.nan), 2)})"
@@ -144,32 +147,29 @@ def readout_table(recs: Sequence[RunRecord]) -> str:
         "| GPU | State | Compared with eager B=1 | max abs dp | mean abs dp | top-answer flips |",
         "|---|---|---|---|---|---|",
     ]
-    by: dict[tuple[str, str], RunRecord] = {(stack_of(r), gpu_of(r)): r for r in recs}
-    for gpu in ("H100", "H200"):
-        eager = by.get(("HF eager", gpu))
+    by: dict[tuple[str, str, int], RunRecord] = {
+        (stack_of(r), gpu_of(r), length): r for r in recs for length in grid(r)
+    }
+    for gpu, length in sorted({(k[1], k[2]) for k in by}):
+        eager = by.get(("HF eager", gpu, length))
         if eager is None:
             continue
-        for length in sorted(grid(eager)):
-            ref = readout.parse(eager.meta, length, 1)
-            if not ref:
+        ref = readout.parse(eager.meta, length, 1)
+        if not ref:
+            continue
+        cands: list[tuple[str, Mapping[str, object], int]] = []
+        sizes = sorted(
+            {int(k.split("_b")[1].split("_")[0]) for k in eager.meta if k.startswith(f"readout_s{length}_b")}
+        )
+        cands += [(f"eager B={b}", eager.meta, b) for b in sizes if b != 1]
+        if (v := by.get(("vLLM", gpu, length))) is not None:
+            cands += [(f"vLLM B={b}", v.meta, b) for b in sizes]
+        for label, meta, b in cands:
+            got = readout.parse(meta, length, b)
+            if len(got) != len(ref):
                 continue
-            cands: list[tuple[str, Mapping[str, object], int]] = []
-            sizes = sorted(
-                {
-                    int(k.split("_b")[1].split("_")[0])
-                    for k in eager.meta
-                    if k.startswith(f"readout_s{length}_b")
-                }
-            )
-            cands += [(f"eager B={b}", eager.meta, b) for b in sizes if b != 1]
-            if (v := by.get(("vLLM", gpu))) is not None:
-                cands += [(f"vLLM B={b}", v.meta, b) for b in sizes]
-            for label, meta, b in cands:
-                got = readout.parse(meta, length, b)
-                if len(got) != len(ref):
-                    continue
-                mx, mean, flips, n = compare(ref, got)
-                rows.append(f"| {gpu} | {length} | {label} | {mx:.3f} | {mean:.4f} | {flips}/{n} |")
+            mx, mean, flips, n = compare(ref, got)
+            rows.append(f"| {gpu} | {length} | {label} | {mx:.3f} | {mean:.4f} | {flips}/{n} |")
     return "\n".join(rows)
 
 
