@@ -89,7 +89,7 @@ exclude = ["runtimes/", ".claude/", "scripts/modal_probe.py"]  # .claude/hooks: 
 [tool.ty.analysis]
 # torch/transformers come only with the GPU-only `openjev` extra and are imported lazily inside backends.
 # The light install (CI, laptops, the login node) doesn't have them; that's intended, not an error.
-allowed-unresolved-imports = ["torch", "torch.**", "transformers", "transformers.**"]
+allowed-unresolved-imports = ["torch", "torch.**", "transformers", "transformers.**", "vllm", "vllm.**"]
 
 [tool.ty.rules]
 all = "error"

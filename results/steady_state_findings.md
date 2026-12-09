@@ -2,7 +2,7 @@ From the records of 2026-11-09 to 2026-11-19.
 
 - **OpenJev reaches steady state at concurrency 8 on every big GPU.** Per-GPU utilization goes from 64-70% at concurrency 1 (93% on the A100) to 98-99.7% at 8, and questions/s rises by at most 3.5% beyond that while mean latency doubles with each step. At concurrency 8 it answers **2.22 q/s on the A100 80GB PCIe, 6.77 on the H100, 7.03 on the H200 and 12.60 on the B200**, with accuracy 78.6-78.9% on all four (1,000 questions each).
 - **H200 = H100 + 4%, B200 = 1.86x H100.** The H200 has the H100's compute and 1.4x its memory bandwidth, so near-equal throughput at full utilization says OpenJev on full JEVal states is not memory-bandwidth-bound: prefill compute sets the speed.
-- **Few batch series reach B\*.** Of the batch models, only Qwen3-8B, Kev-4B and the two 9B models reach kernel_busy >= 0.95 at a batch that has stopped gaining throughput: Qwen3-8B (B\* 4 on H100 and H200, 1 on the A100), Kev-4B on the L4 (B\* 8 at 128 tokens) and the A100 (16), and the 9B models on the L4 (B\* 2-4 at 128 tokens, 1 at 1024). Laya never reaches 95% in any mode on any GPU (best 0.92, on the L4): its throughput levels off while the GPU still idles between kernels.
+- **Few batch series reach B\*.** Of the batch models, only Qwen3-8B, Kev-4B and the two 9B models reach kernel_busy >= 0.95 at a batch that has stopped gaining throughput: Qwen3-8B (B\* 4 on H100 and H200 at 128 tokens, 1 on the A100), Kev-4B on the L4 (B\* 8 at 128 tokens) and the A100 (16), and the 9B models on the L4 (B\* 2 for JevK5-9B at 128 tokens, 1 at 1024). Under the 2026-12-08 rule (below), Qwen3-8B at 1024 tokens on the H100, H200 and B200, and Qwen3-8B and Qwen3.5-9B on the L4 at 128 tokens, are plateau picks: their fastest batch is just under 0.95 busy. Laya never reaches 95% in any mode on any GPU (best 0.92, on the L4): its throughput levels off while the GPU still idles between kernels.
 - **LFM2-8B-A1B is held back by host prep, not the GPU.** With inline prep it levels off at kernel_busy 0.87 (H100, H200) to 0.92-0.93 (B200, A100). Pretokenized on the H100, the same model reaches **0.97 at B\* = 32 (128 tokens, 120 decisions/s) and 0.98 at B\* = 16 (1024 tokens, 49/s)**, 10-17% more throughput than inline's plateau. Forcing the eager expert loop instead of grouped_mm costs more than prep does: kernel_busy 0.66-0.71 at B = 64 and still rising, so its B\* lies past the largest batch run.
 - **On the L4 every candidate saturates the GPU at small batches**, so the choice is about accuracy. Kev-4B (fused + graphs) is both the most accurate (70.9%) and the fastest candidate at 128 tokens (15 decisions/s at B\* = 8; LFM2 13, the 9B models 5-6). d1-3B is next (65.3%) but has no batched path. Qwen3.5-9B and JevK5-9B score 56.6% with 49 of 200 invalid (75.0% on the answered rows, approximate); they also run out of memory at B = 64 (128 tokens) and B = 32 (1024 tokens). LFM2 is least accurate (42.9%, ECE 0.315) and just misses B\* (kernel_busy 0.947 at B = 4).
 
@@ -15,7 +15,7 @@ From the records of 2026-11-09 to 2026-11-19.
 
 ### B\* per model x GPU (records to 2026-11-22)
 
-B\* at 128 / 1024 tokens; "none (x)" = no batch reaches kernel_busy 0.95 without a larger one beating it by 5%, x = best kernel_busy. Inline prep unless noted.
+B\* at 128 / 1024 tokens under the rule of 2026-11-19 (only larger batches could beat a pick); "none (x)" = no batch reaches kernel_busy 0.95 without a larger one beating it by 5%, x = best kernel_busy. Inline prep unless noted. The current table, under the 2026-12-08 rule, is in `docs/steady_state_batch.md`.
 
 - **lfm2-8b-a1b**, overlapped prep: A100 PCIe 32 / 32 · H100 32 / 16 · H200 32 / 8 · B200 32 / 16. L4 (inline): none (0.95) / none (0.94), OOM at 32-64 (1024 tokens).
 - **qwen3-8b**: L4 4 / 1 · A100 SXM4 1 / 1 · H100 4 / 4 · H200 4 / 4 · B200 none (0.97, still gaining) / 4.
@@ -28,3 +28,24 @@ B\* at 128 / 1024 tokens; "none (x)" = no batch reaches kernel_busy 0.95 without
 - **elephant-1, bongard-mini, d1-3B (text)**: cannot batch. No `decide_batch` yet. d1's packed path in PR #18 already takes text requests, so its text path needs only that PR plus a config; bongard needs per-row encoder states (its runtime assumes one shared state); elephant needs a batched op in its worker protocol.
 
 **Host prep, three ways on one H100** (records 20261122-175101/-175309/-175440): inline never reaches 0.95 (0.90 at B = 64), while pretokenized and **overlapped** (batch i+1 prepared on a CPU thread while batch i runs, prep kept in the wall time) both reach B\* 32 / 16 at 121 / 49 decisions/s. Overlapping hides the prep completely from B = 4 up (mean wait 0.01 ms at B = 64), so the pretokenized numbers are what a serving loop gets.
+
+### Long states, 4k-16k tokens (experiment 4, records of 2026-12-08)
+
+Full analysis: `results/length_findings.md`. qwen3-8b and LFM2 on the L4 and the H100, one batch sweep per
+length:
+
+- **No crossover to memory-bound up to 16,384 tokens.** Measured: the memory controller stays 30-58% busy,
+  the GPUs run power-limited, achieved FLOP/s holds or rises (qwen3-8b on the H100 350 → 460 TFLOP/s), and
+  per-token throughput is flat or falls only by the added attention work. Modeled intensity rises ~11x from 1k
+  to 16k, so the trend points away from memory-bound; the model overstates real DRAM intensity 5-30x (ncu,
+  experiment 3), so its absolute distance from the ridge is not evidence.
+- **Not overhead-bound either.** At >= 4k tokens one request fills the GPU: kernel_busy at B = 1 is 0.90-1.01
+  everywhere.
+- **The best batch shrinks to 1.** B = 1 is the fastest batch in 11 of 12 series. A padded batch runs 10-21%
+  slower per decision at 4k, 16-33% at 8k and 28-53% at 16k (LFM2 on the H100 at 4k: within 3%), most likely a
+  masked-attention kernel (untraced).
+- **The B\* rule now also compares against smaller batches (2026-12-08).** The old rule only checked larger
+  ones, so where B = 1 was just under 0.95 busy it picked a larger batch 17-33% slower (five long-state picks).
+  A pick must now be within 5% of the fastest batch. That changed ten table entries, all to B = 1 or 2, most of
+  them now plateau picks: qwen3-8b at 1024 tokens on the H100, H200 and B200 (4 → 1); qwen3-8b and qwen35-9b on
+  the L4 at 128 (4 → 2); and the five long-state picks.

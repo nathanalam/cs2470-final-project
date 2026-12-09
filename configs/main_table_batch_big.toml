@@ -1,0 +1,44 @@
+# Paper main table (exp 2, 2026-12-08): steady-state batch B* for the 9B pair (qwen35-9b.zeroshot and its
+# fine-tune jevk5-9b) on the H100, H200 and B200, the GPUs where the B* table had no row for them.
+# Same settings as configs/batch_sweep_ref.toml (grid 1..64 at 128 / 1024 tokens, pool 64, inline host prep),
+# which gave every qwen3-8b row of the B* table, so the rows are comparable.
+# Estimate: ~4-5 min per model (qwen3-8b: 3.2 min on the H100, 2.9 on the B200) + ~5 min start-up, ~15 min
+# per GPU: H100 ~$1.0, H200 ~$1.2, B200 ~$1.6, ~$3.8 in all.
+#   uv run --group modal s1 submit configs/main_table_batch_big.toml               (all three GPUs)
+#   uv run --group modal s1 submit configs/main_table_batch_big.toml --gpu H100    (one of them)
+benchmarks = ["batch"]
+
+[launch]
+orchestrator = "modal"
+gpu = ["H100", "H200", "B200"]  # one container each, run concurrently; require_gpu is set per GPU by the launcher
+gpus = 1
+cpus = 8
+mem = "28G"
+time = "02:00:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+dtype = "bfloat16"
+measure_ceilings = true
+max_prompt_tokens = 16384
+semif_max_options = 16
+
+[params]
+batch_seed = 0
+batch_pool = 64
+batch_min_decisions = 32
+batch_min_batches = 4
+batch_trace = 2
+batch_warmup = 8
+batch_max_options = 16
+batch_max_question_tokens = 512
+batch_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"
+
+[sweep]
+model = ["qwen35-9b.zeroshot", "jevk5-9b"]
+
+[grid]
+batch_state_tokens = [128, 1024]
+batch_sizes = [1, 2, 4, 8, 16, 32, 64]
