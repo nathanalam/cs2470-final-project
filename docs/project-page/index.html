@@ -12,12 +12,12 @@
    PICTURE: the paper's own six figures, each pasted onto the page in a white frame.
    COLOUR and TYPE: ink on white grid paper, yellow highlighter, one spectrum gradient; Caveat for the hand, Newsreader for the text.
    LAYOUT: centred hero with authors and links, abstract, headline numbers, one section per finding, tables, cite. */
-:root{color-scheme:light dark;
+:root{color-scheme:light;
   --bg:light-dark(#ffffff,#15181d);--grid:light-dark(#e3ebf6,#20262f);--ink:light-dark(#25282e,#e8eaee);--muted:light-dark(#636872,#a2a8b3);
   --hair:light-dark(#d5d9df,#353b45);--accent:light-dark(#e5383f,#ff6b70);--fh:light-dark(#d92a5e,#ff6f98);--hl:light-dark(#ffe872,#6b5a12);
   --fhg:linear-gradient(90deg,#ff8a2a 0%,#ff4a4a 22%,#ff4d8d 42%,#d43dd0 58%,#7a4dff 76%,#3a78ff 100%);
   --hand:"Caveat","Bradley Hand","Comic Sans MS",cursive;--ui:"Newsreader","Iowan Old Style",Georgia,serif}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root[data-theme]{color-scheme:light}
 *{box-sizing:border-box;min-width:0}
 html{-webkit-text-size-adjust:100%;scroll-padding-top:20px}
 body{margin:0;background:var(--bg);background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:26px 26px;
