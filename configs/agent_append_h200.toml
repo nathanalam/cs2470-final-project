@@ -1,0 +1,37 @@
+# Experiment 1 (agent loop), H200 twin of agent_append_h100.toml: only [launch].gpu and require_gpu differ.
+# See that file for the design and the H200/H100 reading (~1.4x = memory-bound, ~1.0x = compute/overhead-bound).
+benchmarks = ["agent_append"]
+
+[launch]
+orchestrator = "modal"
+gpu = "H200"
+gpus = 1
+cpus = 8
+mem = "96G"
+time = "01:30:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+require_gpu = "H200"
+tensor_parallel_size = 1
+quantization = "none"
+max_model_len = 16384
+state_tokenizer = "file"
+state_tokenizer_file = "$MODELS_DIR/openjev/tokenizer.json"
+
+[params]
+model = "openjev"
+prefix_caching = true
+jeval_concurrency = "steady"
+agent_base_tokens = 6144
+agent_steps = 24
+agent_questions = 1
+agent_min_point_s = 10.0
+agent_max_episodes = 12
+agent_warmup = 1
+
+[grid]
+append_tokens = [32, 64, 128, 256]
+sessions = [1]

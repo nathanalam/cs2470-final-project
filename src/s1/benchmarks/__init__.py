@@ -1,5 +1,6 @@
 """Benchmark implementations. Import each module here so it registers itself."""
 
+from . import agent_append as agent_append
 from . import batch_sweep as batch_sweep
 from . import card_latency as card_latency
 from . import imajev as imajev

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -52,6 +53,9 @@ SHIM_ENV = {
     "READOUT_INSTR_STYLE": "pyrepr",
     "SHIM_STAGGER": "1",
 }
+METRIC_LINE = re.compile(
+    r"^vllm:(?P<name>(?:prefix_cache|prompt_tokens)\w*)(?:\{[^}]*\})?\s+(?P<value>[-+0-9.eE]+|nan)\s*$", re.M
+)
 LOG_DIR: Path | None = None  # override for tests; None means env.log_dir(), resolved when used
 
 
@@ -81,6 +85,18 @@ def _post(url: str, body: dict[str, object], timeout: float) -> dict[str, object
     return {str(k): v for k, v in out.items()}
 
 
+def parse_cache_metrics(text: str) -> dict[str, float]:
+    """Sum the `vllm:prefix_cache_*` and `vllm:prompt_tokens*` counters of a /metrics page over their labels.
+
+    Names lose the `vllm:` prefix and any `_total` suffix (e.g. `prefix_cache_hits`)."""
+    out: dict[str, float] = {}
+    for m in METRIC_LINE.finditer(text):
+        key = m["name"].removesuffix("_total")
+        if not key.endswith(("_created", "_bucket", "_sum", "_count")):
+            out[key] = out.get(key, 0.0) + float(m["value"])
+    return out
+
+
 def _ready(url: str) -> bool:
     try:
         with urllib.request.urlopen(url, timeout=5) as resp:
@@ -94,6 +110,19 @@ class OpenJev:
     endpoint: str
     request_timeout_s: float = 300.0
     procs: list[subprocess.Popen[bytes]] = field(default_factory=list)
+    metrics_url: str = ""  # vLLM's Prometheus endpoint (<vllm>/metrics); "" when we did not start vLLM
+
+    def cache_stats(self) -> dict[str, float]:
+        """Prefix-cache and prompt-token counters from vLLM's /metrics, summed over labels; {} if unavailable.
+
+        Counters only grow, so a benchmark subtracts two snapshots to count one phase."""
+        if not self.metrics_url:
+            return {}
+        try:
+            with urllib.request.urlopen(self.metrics_url, timeout=10) as resp:
+                return parse_cache_metrics(resp.read().decode())
+        except (urllib.error.URLError, OSError, ValueError):
+            return {}
 
     def decide(self, state: str, questions: Mapping[str, object]) -> dict[str, object]:
         """POST /v1/systemone; returns the `answers` map (one typed answer per question key)."""
@@ -169,7 +198,9 @@ def build(settings: dict[str, Scalar]) -> OpenJev:
     logs = log_dir()
 
     vllm = _spawn(serve_args(settings, mdir, vllm_port), logs / f"vllm-{tag}.log")
-    jev = OpenJev(f"http://127.0.0.1:{shim_port}", procs=[vllm])
+    jev = OpenJev(
+        f"http://127.0.0.1:{shim_port}", procs=[vllm], metrics_url=f"http://127.0.0.1:{vllm_port}/metrics"
+    )
     try:
         deadline = time.monotonic() + get_float(settings, "openjev_startup_s", 1800)
         _wait_ready(f"http://127.0.0.1:{vllm_port}/health", vllm, logs / f"vllm-{tag}.log", deadline)
