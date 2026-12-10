@@ -1,0 +1,42 @@
+# Experiment 3 (FP8): does W8A8 FP8 turn the agent-append decision (compute-bound at bf16, see
+# docs/agent_append_findings.md) into a memory-bound one? Same shapes as configs/agent_append_h200.toml; ONLY
+# `quantization` changes ("none" -> "fp8": vLLM online dynamic FP8, weights and activations, sm90 tensor cores).
+# Signals: H200/H100 latency ratio (memory-bound ~1.4x, compute-bound ~1.0x) and FP8/bf16 latency ratio per GPU.
+# Prediction: FP8 doubles tensor throughput but also halves weight bytes, so the ridge in tokens per forward
+# stays ~300; the ~500-5000 computed tokens per decision stay at or above it. KV cache stays bf16.
+# Compare only same-host rows (meta.cpu_model); submit 3x per GPU (one container each).
+benchmarks = ["agent_append"]
+
+[launch]
+orchestrator = "modal"
+gpu = "H200"
+gpus = 1
+cpus = 8
+mem = "96G"
+time = "01:30:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+require_gpu = "H200"
+tensor_parallel_size = 1
+quantization = "fp8"
+max_model_len = 16384
+state_tokenizer = "file"
+state_tokenizer_file = "$MODELS_DIR/openjev/tokenizer.json"
+
+[params]
+model = "openjev"
+prefix_caching = true
+jeval_concurrency = "steady"
+agent_base_tokens = 6144
+agent_steps = 24
+agent_questions = 1
+agent_min_point_s = 10.0
+agent_max_episodes = 12
+agent_warmup = 1
+
+[grid]
+append_tokens = [32, 64, 128, 256]
+sessions = [1]

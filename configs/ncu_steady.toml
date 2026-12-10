@@ -1,0 +1,47 @@
+# Experiment 3: measure, rather than model, whether each model x GPU at its steady-state batch B* is
+# compute-bound or memory-bound. Sampled Nsight Compute on one batch of B* rows (src/s1/benchmarks/steady_ncu.py):
+# skip the first 200 kernels of the forward (embedding, first layer), then profile the next 600 (several whole
+# decoder layers; qwen3-8b runs ~2,200 kernels per forward, lfm2 ~1,800 on the H100 and ~3,000 on the L4),
+# lean metrics plus the tensor-pipe utilization. One length per run ([sweep]), so the window is per length.
+# B* comes from the steady-state table: qwen3-8b 4 / 4 (H100), 4 / 1 (L4); lfm2-8b-a1b 32 / 16 with overlapped
+# prep (H100; the table's setup), 2 / 1 plateau (L4).
+# Cost: the smoke test (configs/ncu_steady_smoke.toml) replayed ~0.8 s per kernel on the H100, so ~9 min of ncu
+# per run, 4 runs: ~40 min. The L4 replays ~6 s per kernel, so it has its own config with a shorter window
+# (configs/ncu_steady_l4.toml).
+#   uv run --group modal s1 submit configs/ncu_steady.toml --ncu 1
+benchmarks = ["steady_ncu"]
+
+[launch]
+orchestrator = "modal"
+gpu = ["H100"]  # require_gpu is set by the launcher
+gpus = 1
+cpus = 8
+mem = "28G"
+time = "01:15:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+dtype = "bfloat16"
+measure_ceilings = false
+max_prompt_tokens = 16384
+semif_max_options = 16
+
+[params]
+batch_seed = 0
+batch_warmup = 2
+batch_max_options = 16
+batch_max_question_tokens = 512
+batch_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"
+ncu_metrics = "lean_pipe"
+ncu_launch_skip = 200
+ncu_launch_count = 600
+
+[sweep]
+model = ["qwen3-8b.zeroshot", "lfm2-8b-a1b.zeroshot"]
+steady_ncu_state_tokens = [128, 1024]
+
+[grid]
+batch_state_tokens = [128, 1024]
+batch_sizes = ["steady"]

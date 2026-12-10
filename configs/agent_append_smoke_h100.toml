@@ -1,0 +1,37 @@
+# SMOKE for agent_append_h100.toml: one point (A=64), 2048-token base, 4 steps, 1 episode, sessions 1 + steady.
+# Checks the pipeline and that vLLM's cache counters show hits. Not a result; one H100 model load (~$1).
+benchmarks = ["agent_append"]
+
+[launch]
+orchestrator = "modal"
+gpu = "H100"
+gpus = 1
+cpus = 8
+mem = "96G"
+time = "00:40:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+require_gpu = "H100"
+tensor_parallel_size = 1
+quantization = "none"
+max_model_len = 16384
+state_tokenizer = "file"
+state_tokenizer_file = "$MODELS_DIR/openjev/tokenizer.json"
+
+[params]
+model = "openjev"
+prefix_caching = true
+jeval_concurrency = "steady"
+agent_base_tokens = 2048
+agent_steps = 4
+agent_questions = 1
+agent_min_point_s = 0.0
+agent_max_episodes = 1
+agent_warmup = 1
+
+[grid]
+append_tokens = [64]
+sessions = [1]

@@ -1,0 +1,45 @@
+# Experiment 1 (agent loop): does a decision on a long CACHED state that grows a little each step look like
+# decode (memory-bound) or like prefill (compute-bound)? OpenJev on vLLM, prefix caching ON, one H100.
+# S agent sessions run at once; each primes a cold 6144-token state, then takes 24 steps, appending A new tokens
+# (32/64/128/256) and deciding again. Only whole 784-token blocks of the previous context are reused, so the
+# tokens actually computed per decision are A + the partial block + the question text: the record has the
+# measured value (vLLM counters), and the H200/H100 comparison uses that, not just A.
+# Prediction: H200/H100 -> ~1.4x (HBM3e 4.8 vs 3.35 TB/s) if memory-bound, ~1.0x if compute/overhead-bound
+# (same SMs). Sessions: 1 (batch-1, decode-like) and the steady-state concurrency (8, docs/steady_state_batch.md).
+# Host CPU is recorded in meta.cpu_model; submit it several times (one container each) per GPU to see the
+# Modal host-CPU confound. Twin of agent_append_h200.toml (only [launch].gpu and require_gpu differ).
+benchmarks = ["agent_append"]
+
+[launch]
+orchestrator = "modal"
+gpu = "H100"
+gpus = 1
+cpus = 8
+mem = "96G"
+time = "01:30:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+require_gpu = "H100"
+tensor_parallel_size = 1
+quantization = "none"
+max_model_len = 16384
+state_tokenizer = "file"
+state_tokenizer_file = "$MODELS_DIR/openjev/tokenizer.json"
+
+[params]
+model = "openjev"
+prefix_caching = true
+jeval_concurrency = "steady"
+agent_base_tokens = 6144
+agent_steps = 24
+agent_questions = 1
+agent_min_point_s = 10.0
+agent_max_episodes = 12
+agent_warmup = 1
+
+[grid]
+append_tokens = [32, 64, 128, 256]
+sessions = [1]

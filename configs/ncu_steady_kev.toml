@@ -1,0 +1,39 @@
+# Experiment 3 contrast: kev-4b.hybrid on the H100 at 1024 tokens, where batching never gets the GPU past
+# kernel_busy 0.22-0.32 (the table's B* = 2 is a plateau, not steady state). The counters say what the GPU does
+# while it is busy; the overhead verdict comes from kernel_busy. Same window as configs/ncu_steady.toml (kev
+# runs ~1,040 kernels per forward, so kernels 200-800 are its middle layers). ~10 min.
+#   uv run --group modal s1 submit configs/ncu_steady_kev.toml --ncu 1
+benchmarks = ["steady_ncu"]
+
+[launch]
+orchestrator = "modal"
+gpu = ["H100"]  # require_gpu is set by the launcher
+gpus = 1
+cpus = 8
+mem = "28G"
+time = "00:30:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+dtype = "bfloat16"
+measure_ceilings = false
+max_prompt_tokens = 16384
+semif_max_options = 16
+
+[params]
+model = "kev-4b.hybrid"
+batch_seed = 0
+batch_warmup = 2
+batch_max_options = 16
+batch_max_question_tokens = 512
+batch_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"
+ncu_metrics = "lean_pipe"
+ncu_launch_skip = 200
+ncu_launch_count = 600
+steady_ncu_state_tokens = 1024
+
+[grid]
+batch_state_tokens = [128, 1024]
+batch_sizes = ["steady"]

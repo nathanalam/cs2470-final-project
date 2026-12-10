@@ -1,0 +1,51 @@
+# Inline vs overlapped host prep (chat template, tokenize, pad, pin) on the H100, for one dense and two MoE models,
+# all six runs in one Modal container so the host CPU is the same for every before/after pair (see the Modal
+# host-CPU confound). LFM2-8B-A1B was host-bound with inline prep (kernel_busy 0.88-0.93 at B = 32, 128 tokens)
+# and reached 0.97-1.00 overlapped, but those pairs came from different containers on different days.
+#   qwen3-8b.zeroshot     dense, plain attention: does it gain from overlap at all?
+#   lfm2-8b-a1b.zeroshot  MoE with short-conv layers: the original finding, now in one container
+#   olmoe-1b-7b.zeroshot  MoE with plain attention (4k context; the 1,024-token rows pad to ~1.6k tokens): does it
+#                         behave like LFM2, i.e. is the host-bound gap about MoE rather than short convolutions?
+# [sweep] runs model x batch_host_prep in order (each model: inline, then overlapped); s1 run walks the sweep in
+# one process, and the model is closed before the next loads. Same rows and settings as lfm2_overlap_h200.toml.
+# Estimate from earlier records: each run ~0.5 min load + 1.5-4 min sweep to B = 64 (pool 256), so six runs
+# ~15-35 min on one H100; time is set to 1.5 h as headroom (Modal bills actual use).
+#   uv run --group modal s1 submit configs/tokprep_h100.toml
+benchmarks = ["batch"]
+
+[launch]
+orchestrator = "modal"
+gpu = "H100"
+gpus = 1
+cpus = 8
+mem = "28G"
+time = "01:30:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+require_gpu = "H100"
+dtype = "bfloat16"
+measure_ceilings = true
+max_prompt_tokens = 16384
+semif_max_options = 16
+
+[params]
+batch_seed = 0
+batch_pool = 256
+batch_min_decisions = 32
+batch_min_batches = 4
+batch_trace = 2
+batch_warmup = 8
+batch_max_options = 16
+batch_max_question_tokens = 512
+batch_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"
+
+[sweep]
+model = ["qwen3-8b.zeroshot", "lfm2-8b-a1b.zeroshot", "olmoe-1b-7b.zeroshot"]
+batch_host_prep = ["inline", "overlapped"]
+
+[grid]
+batch_state_tokens = [128, 1024]
+batch_sizes = [1, 2, 4, 8, 16, 32, 64]

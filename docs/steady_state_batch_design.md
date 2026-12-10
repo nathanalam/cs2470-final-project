@@ -59,8 +59,11 @@ not swept.
   - The cause is that host time per forward scales with kernel count, while GPU time scales with active FLOPs.
     A per-GPU T_target alone (the parent design's B\* ≈ ceil(T_target / state_tokens)) is off by about 5x for
     small-active models.
-- **The research mostly agrees with our numbers.** Ridges of ~160-420 FLOP/byte mean every point we call
-  steady is deeply compute-bound. The H200 ≈ H100 + 4% result fits. Engine token budgets (vLLM 2k/8k/16k by
+- **The research mostly agrees with our numbers.** Ridges are ~160-420 FLOP/byte. Our cost model puts every
+  steady point far above them, but Nsight Compute later measured 157-375 FLOP/byte on the H100 and 126-360 on
+  the L4 (`results/roofline_findings.md`), near or below the ridge: GEMMs are compute-bound, and 36-55% of kernel
+  time is elementwise kernels limited by neither unit (on the L4 they saturate DRAM). Not memory-bound on
+  datacenter GPUs is what holds, and the H200 ≈ H100 + 4% result fits it. Engine token budgets (vLLM 2k/8k/16k by
   GPU tier, TRT-LLM 8k, TGI 4k) bracket our dense M\*. Eager MoE and inline tokenization behave as the sources
   predict.
 - **Two disagreements:**
@@ -159,9 +162,11 @@ Ridges are computed from datasheet dense bf16 FLOP/s and HBM bandwidth:
 | RTX Pro 4500 Blackwell | 406 (basis unclear) | 800-896 GB/s | ~250-510 | – | https://www.nvidia.com/en-us/data-center/rtx-pro-4500-blackwell-server-edition/ |
 
 Caveats: AWS publishes no bf16 figure for the A10G, only "250 TOPS", and no NVIDIA-primary B200 per-GPU sheet
-was reachable. **Agreement:** all of our steady-state points sit at 1.6k-12k FLOP/byte (roofline records,
-multimodal doc), far right of every ridge. So the GEMM threshold (a) is reached at a few hundred tokens and
-does not explain B\* in the thousands.
+was reachable. **Agreement:** our cost model puts all steady-state points at 1.6k-12k FLOP/byte (roofline
+records, multimodal doc). Those are modeled, compulsory-bytes-only numbers. Nsight Compute measured 5-21x lower
+(157-375 FLOP/byte on the H100), near the ridge, because eager kernels round-trip activations through DRAM. The
+GEMMs alone are past the ridge (SM 84-95%), so the GEMM threshold (a) is still reached at a few hundred tokens
+and does not explain B\* in the thousands.
 
 **(b) Host overhead.** This is what sets B\* for us.
 - A kernel launch costs a few µs (NVIDIA: 3.8 µs back-to-back on V100, https://developer.nvidia.com/blog/cuda-graphs/).
