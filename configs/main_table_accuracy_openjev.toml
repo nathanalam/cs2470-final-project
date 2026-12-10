@@ -1,0 +1,36 @@
+# Paper main table (exp 2, 2026-12-08): OpenJev's accuracy on the shared question set. OpenJev runs on vLLM
+# and has no profiling hooks, so it cannot run the roofline benchmark; `jeval_subset = "roofline"` makes jeval
+# ask exactly the roofline subset instead (200 JEVal choice/noul questions, <= 16 options, <= 1024 reference
+# tokens, seed 0: the roofline_* settings below, as in configs/roofline_sweep.toml). Same grading as every
+# other model's roofline accuracy (roofline renames jeval's metrics).
+# Serving as configs/steady_state_openjev.toml (bf16, TP 1, max_model_len 16384), at the steady-state
+# concurrency the table holds for the H100 (8).
+# Estimate: ~6-8 min vLLM load + < 1 min for 200 short questions + start-up, ~12 min on an H100, ~$0.9.
+#   uv run --group modal s1 submit configs/main_table_accuracy_openjev.toml
+benchmarks = ["jeval"]
+
+[launch]
+orchestrator = "modal"
+gpu = "H100"
+gpus = 1
+cpus = 8
+mem = "96G"
+time = "01:00:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+tensor_parallel_size = 1
+quantization = "none"
+max_model_len = 16384
+
+[params]
+model = "openjev"
+jeval_subset = "roofline"
+jeval_concurrency = "steady"
+roofline_limit = 200
+roofline_seed = 0
+roofline_max_tokens = 1024
+roofline_max_options = 16
+roofline_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"

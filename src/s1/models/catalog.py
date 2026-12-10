@@ -209,6 +209,14 @@ QWEN3_8B = zeroshot(
     group="control",
     notes="Dense, plain attention (36 layers): the dense control for the MoE models.",
 )
+# Experiment 5 (results/hf_vs_vllm_findings.md): the same model, prompts and letter readout on vLLM's offline
+# engine (fused kernels, CUDA graphs, FlashAttention, packed batches) instead of HF transformers eager.
+QWEN3_8B_VLLM = QWEN3_8B.variant(
+    "zeroshot-vllm",
+    backend="vllm_offline",
+    notes="qwen3-8b.zeroshot's SemIf direct readout served by vLLM offline (backends/vllm_offline.py); "
+    "the HF-eager vs vLLM comparison.",
+)
 OLMOE = zeroshot(
     "olmoe-1b-7b",
     "allenai/OLMoE-1B-7B-0125-Instruct",
@@ -332,6 +340,7 @@ CATALOG: list[ModelSpec] = [
     QWEN35_9B,
     JEVK5_9B,
     QWEN3_8B,
+    QWEN3_8B_VLLM,
     OLMOE,
     LFM2_MOE,
     GRANITE_H,

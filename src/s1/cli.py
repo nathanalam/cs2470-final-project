@@ -80,21 +80,28 @@ def ncu_cmd(
         log = logs / f"ncu-{job}-{cfg.stem}-{i}.csv"
         before = set(results_dir.glob("*.json"))
         child = [sys.executable, "-m", "s1.cli", "run", str(cfg), "--index", str(i)]
-        child += ["--results-dir", str(results_dir), "--set", f"roofline_ncu={questions}"]
+        steady = ncu.STEADY in spec.benchmarks  # counters at the steady-state batch, else roofline's
+        region = f"{ncu.STEADY}_batches" if steady else "roofline_ncu"
+        child += ["--results-dir", str(results_dir), "--set", f"{region}={questions}"]
         sample = ncu.sampling(spec.invariants | spec.params)
         subprocess.run([ncu_bin, *ncu.args(clock, sample), "--log-file", str(log), *child], check=True)
         (path,) = set(results_dir.glob("*.json")) - before
         rec = RunRecord.load(path)
-        hw = ncu.summarize_named(
-            ncu.parse_named(log.read_text()), rec.results["roofline"], clock, sampled=sample.sampled
-        )
-        rec.results["roofline"] |= hw
+        kernels = ncu.parse_named(log.read_text())
+        if steady:
+            hw = ncu.summarize_steady(kernels, rec.results[ncu.STEADY], sampled=sample.sampled)
+            hw[f"{ncu.STEADY}_clocks_locked"] = 1.0 if clock == "base" else 0.0
+            rec.results[ncu.STEADY] = hw | rec.results[ncu.STEADY]  # the measured intensity is the headline
+        else:
+            hw = ncu.summarize_named(kernels, rec.results["roofline"], clock, sampled=sample.sampled)
+            rec.results["roofline"] |= hw
         rec.meta["ncu_log"] = str(log)
         rec.meta[ncu.META_CLOCK_CONTROL] = clock
         if sample != ncu.Sampling():
             rec.meta["ncu_sampling"] = (
                 f"launch_count={sample.launch_count} kernel_regex={sample.kernel_regex!r} "
-                f"metrics={'lean' if sample.lean else 'full'}"
+                f"metrics={sample.metrics}"
+                + (f" launch_skip={sample.launch_skip}" if sample.launch_skip else "")
             )
         rec.save(results_dir)
         console.print(f"[{rec.run_id}] hardware counters: {hw}")

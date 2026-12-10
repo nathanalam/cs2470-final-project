@@ -1,0 +1,47 @@
+# Experiment 5 (2026-12-08): HF transformers eager vs vLLM for one decision model, qwen3-8b.zeroshot, on the
+# same 128- and 1,024-token decision states. Both stacks run in one container per GPU (eager first, then the
+# vLLM variant qwen3-8b.zeroshot-vllm: same prompts, token ids and letter readout; backends/vllm_offline.py),
+# so the host CPU is the same for both. Settings are configs/batch_sweep_ref.toml's (pool 64, grid 1..64), which
+# gave the steady-state table's qwen3-8b H100/H200 rows (20261109-211259-b63a8b3e, 20261109-231248-7eb18713):
+# the eager half is also a reproduction check of those records.
+# readout: the 64 pool rows answered at B = 1 and B = 64 by each stack (scripts/hf_vs_vllm.py compares them).
+# Estimate per GPU: eager ~4 min, vLLM ~4 min + ~3 min engine start, ~5 min image/container: ~16 min.
+# H100 ~$1.1, H200 ~$1.3.
+#   uv run --group modal s1 submit configs/hf_vs_vllm_short.toml
+benchmarks = ["batch", "readout"]
+
+[launch]
+orchestrator = "modal"
+gpu = ["H100", "H200"]
+gpus = 1
+cpus = 8
+mem = "28G"
+time = "01:30:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+dtype = "bfloat16"
+measure_ceilings = true
+max_prompt_tokens = 16384
+semif_max_options = 16
+
+[params]
+batch_seed = 0
+batch_pool = 64
+batch_min_decisions = 32
+batch_min_batches = 4
+batch_trace = 2
+batch_warmup = 8
+batch_max_options = 16
+batch_max_question_tokens = 512
+batch_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"
+readout_batches = "1,64"
+
+[sweep]
+model = ["qwen3-8b.zeroshot", "qwen3-8b.zeroshot-vllm"]
+
+[grid]
+batch_state_tokens = [128, 1024]
+batch_sizes = [1, 2, 4, 8, 16, 32, 64]

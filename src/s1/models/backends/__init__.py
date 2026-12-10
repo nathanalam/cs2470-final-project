@@ -29,6 +29,7 @@ BACKENDS: dict[str, str] = {
     "bongard": "s1.models.backends.bongard:BongardBackend",
     "elephant": "s1.models.backends.elephant:ElephantBackend",
     "d1": "s1.models.backends.d1:D1Backend",
+    "vllm_offline": "s1.models.backends.vllm_offline:VllmOfflineBackend",
 }
 
 

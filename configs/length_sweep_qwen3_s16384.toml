@@ -1,0 +1,51 @@
+# Experiment 4 (2026-12-08): does a decision model at steady state stop being compute-bound at long states?
+# The steady-state table (src/s1/steady_state.py) covers 128- and 1,024-token states; real JEVal states run
+# to ~16k. This is one point of the length axis: qwen3-8b.zeroshot at 16384-token states, a full batch sweep (its
+# own B* or plateau at this length, not the formula's pick), on the L4 and the H100.
+# One length per run: the batch benchmark's GPU metrics (memory-controller utilization, clocks) are pooled
+# over the run, so one run per length makes them per-length numbers. The axis is
+# configs/length_sweep_{qwen3,lfm2}_s{4096,8192,16384}.toml; 128 and 1,024 come from the table's records.
+# Same settings as configs/steady_state_batch_l4.toml except:
+#   batch_min_state_tokens = 16384: every length draws the same 32 rows (94 JEVal rows qualify);
+#   batch_pool = 32 (the largest B); batch_min_decisions = 16 (a 16k decision takes seconds on the L4);
+#   max_prompt_tokens = 20480: a 16,384-token state plus its question is over the 16,384 default.
+# batch_host_prep = "inline": the setup of its table rows.
+# A batch that runs out of memory is recorded as batch_s16384_b<B>_oom = 1 and the sweep goes on.
+# Estimate: ~$1.05 on Modal (both GPUs).
+#   uv run --group modal s1 submit configs/length_sweep_qwen3_s16384.toml
+benchmarks = ["batch"]
+
+[launch]
+orchestrator = "modal"
+gpu = ["L4", "H100"]  # require_gpu is set per GPU by the launcher
+gpus = 1
+cpus = 8
+mem = "28G"
+time = "01:30:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+dtype = "bfloat16"
+measure_ceilings = true
+max_prompt_tokens = 20480
+semif_max_options = 16
+
+[params]
+model = "qwen3-8b.zeroshot"
+batch_host_prep = "inline"
+batch_seed = 0
+batch_pool = 32
+batch_min_state_tokens = 16384
+batch_min_decisions = 16
+batch_min_batches = 4
+batch_trace = 2
+batch_warmup = 8
+batch_max_options = 16
+batch_max_question_tokens = 512
+batch_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"
+
+[grid]
+batch_state_tokens = [16384]
+batch_sizes = [1, 2, 4, 8, 16]

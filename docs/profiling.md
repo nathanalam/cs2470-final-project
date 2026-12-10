@@ -249,3 +249,14 @@ What to read from the log:
 
 Known gaps before it is trusted: the `PEAKS` entry for A10G in `scripts/ncu_smoke.py` (70 dense bf16
 TFLOP/s, 600 GB/s) is an unverified spec figure, and Ampere has no FP8, so only bf16 is meaningful.
+
+## Counters at the steady-state batch (`steady_ncu`)
+
+The `steady_ncu` benchmark (src/s1/benchmarks/steady_ncu.py) profiles one batch of the model x GPU's
+steady-state batch B\* instead of roofline's batch-1 questions, with `[grid] batch_sizes = ["steady"]` and one
+state length per run (`[sweep] steady_ncu_state_tokens`). `s1 ncu` routes to it when a config lists it, and
+writes `steady_ncu_*`: measured FLOP per DRAM byte against the GPU's spec ridge, time-weighted SM / DRAM /
+tensor-pipe % of peak, and the same per kernel class (`ncu.summarize_steady`). Sample a window mid-forward
+with `ncu_launch_skip` / `ncu_launch_count`, and use `ncu_metrics = "lean_pipe"` (lean plus
+`sm__pipe_tensor_op_hmma_cycles_active`). Replay cost measured on Modal: ~0.8 s per kernel on the H100, ~6 s
+on the L4. Results: results/roofline_findings.md, "Counters at the steady-state batch".
