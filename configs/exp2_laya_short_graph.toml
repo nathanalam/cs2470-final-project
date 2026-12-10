@@ -1,0 +1,43 @@
+# Experiment 2 (final paper), batch 1 and 2: Laya (laya.english, ModernBERT-large ~0.4B) at short states with
+# the launch overhead removed. benchmarks/batch_sweep.py: B independent requests per forward, B = 1 and 2, at 16,
+# 32, 64 and 128 reference tokens, on H100 vs H200. laya_mode: eager (upstream), graphs (one CUDA graph per
+# shape) and compile_graphs (torch.compile reduce-overhead). Widths pad to a multiple of 64, so all modes run the
+# same shapes. Read batch_s<L>_b<B>_{gpu_ms,gbs,gpu_busy,kernel_busy,cpu_share}: if graphs expose the
+# bandwidth limit, gpu_ms drops ~1.4x from H100 to H200 and gbs approaches roofline_peak_bw_gbs.
+# batch_warmup answers every batch once untimed, then again timed, per point (as configs/batch_sweep_laya.toml).
+#   uv run --group modal s1 submit configs/exp2_laya_short_graph.toml
+benchmarks = ["batch"]
+
+[launch]
+orchestrator = "modal"
+gpu = ["H100", "H200"]
+gpus = 1
+cpus = 8
+mem = "28G"
+time = "00:30:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+measure_ceilings = true
+laya_pad_multiple = 64
+
+[params]
+model = "laya.english"
+batch_seed = 0
+batch_pool = 16
+batch_min_decisions = 32
+batch_min_batches = 8
+batch_trace = 2
+batch_warmup = 8
+batch_max_options = 16
+batch_max_question_tokens = 512
+batch_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"
+
+[sweep]
+laya_mode = ["eager", "graphs", "compile_graphs"]
+
+[grid]
+batch_state_tokens = [16, 32, 64, 128]
+batch_sizes = [1, 2]
