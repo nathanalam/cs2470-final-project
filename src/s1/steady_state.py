@@ -1,8 +1,9 @@
 """The steady-state batch for a run: the batch size (or, for vLLM, the concurrency) that keeps this GPU busy.
 
 Method (agreed 2026-11-19): every model x GPU pair is compared at its own steady state, the smallest batch
-with GPU kernel time >= 95% of wall time that no larger batch beats by >= 5% in throughput
-(`report_steady.steady`). This module stores the answers of the sweeps we ran, so a config can say
+with GPU kernel time >= 95% of wall time that no other batch (larger or smaller, since 2026-12-08) beats by
+>= 5% in throughput (`report_steady.steady`). This module stores the answers of the sweeps we ran, so a
+config can say
 
     [grid]
     batch_sizes = ["steady"]            # or ["steady-bracket"]: half, the pick and double, to re-check it
@@ -138,8 +139,8 @@ def gpu_key(detected: str) -> str:
 # tests/test_steady_state.py recomputes every row from its run.
 _BATCH = """
 # model               gpu        b128 b1024 s128 s1024 run                       setup
-qwen3-8b.zeroshot     L4         4    1     R    R     20261109-231713-a38ec98c  batch_host_prep=inline
-qwen35-9b.zeroshot    L4         4    1     R    R     20261119-225425-e0d0badf  batch_host_prep=inline
+qwen3-8b.zeroshot     L4         2    1     P    R     20261109-231713-a38ec98c  batch_host_prep=inline
+qwen35-9b.zeroshot    L4         2    1     P    R     20261119-225425-e0d0badf  batch_host_prep=inline
 jevk5-9b              L4         2    1     R    R     20261119-230530-ed7206a6  batch_host_prep=inline
 kev-4b.hybrid         L4         8    1     R    R     20261109-230438-4ddb0b2d  -
 lfm2-8b-a1b.zeroshot  L4         2    1     P    P     20261119-224843-9162d873  batch_host_prep=inline,semif_experts_implementation=
@@ -153,12 +154,17 @@ laya.english          L4         16   16    P    P     20261109-210356-5f94a8be 
 qwen3-8b.zeroshot     A100-SXM4  1    1     R    R     20261109-231247-cc3371f7  batch_host_prep=inline
 kev-4b.hybrid         A100-SXM4  16   2     R    P     20261109-230438-7a7d5a81  -
 lfm2-8b-a1b.zeroshot  A100-SXM4  32   32    P    P     20261119-222604-2a4972b9  batch_host_prep=inline,semif_experts_implementation=
+qwen3-8b.zeroshot     A100-PCIe  2    1     P    R     20261208-230730-b9060403  batch_host_prep=inline
+qwen35-9b.zeroshot    A100-PCIe  2    1     P    R     20261208-225243-b66e0a4c  batch_host_prep=inline
+jevk5-9b              A100-PCIe  2    1     P    R     20261208-230122-451586bc  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  A100-PCIe  32   32    R    R     20261122-181032-8ea3ce5e  batch_host_prep=overlapped,semif_experts_implementation=
 laya.english          A100-SXM4  32   32    P    P     20261109-230437-6351524c  laya_mode=eager
 laya.english          A100-SXM4  32   32    P    P     20261109-230556-bc2c7922  laya_mode=graphs
 laya.english          A100-SXM4  32   32    P    P     20261109-230701-057912aa  laya_mode=compile
 laya.english          A100-SXM4  32   32    P    P     20261109-230957-e4075dcf  laya_mode=compile_graphs
-qwen3-8b.zeroshot     H100       4    4     R    R     20261109-211259-b63a8b3e  batch_host_prep=inline
+qwen3-8b.zeroshot     H100       4    1     R    P     20261109-211259-b63a8b3e  batch_host_prep=inline
+qwen35-9b.zeroshot    H100       4    4     R    R     20261208-224847-6584ee2d  batch_host_prep=inline
+jevk5-9b              H100       4    4     R    R     20261208-225402-0affed01  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  H100       32   16    R    R     20261122-175440-dc068906  batch_host_prep=overlapped,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  H100       32   16    R    R     20261119-230040-acb6fcff  batch_host_prep=pretokenized,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  H100       32   16    P    P     20261119-222604-5a3f7682  batch_host_prep=inline,semif_experts_implementation=
@@ -167,7 +173,9 @@ laya.english          H100       64   32    P    P     20261109-230439-caedab1a 
 laya.english          H100       64   16    P    P     20261109-230623-02c3b499  laya_mode=graphs
 laya.english          H100       64   32    P    P     20261109-230730-559ab4d1  laya_mode=compile
 laya.english          H100       64   32    P    P     20261109-231109-e21280ed  laya_mode=compile_graphs
-qwen3-8b.zeroshot     H200       4    4     R    R     20261109-231248-7eb18713  batch_host_prep=inline
+qwen3-8b.zeroshot     H200       4    1     R    P     20261109-231248-7eb18713  batch_host_prep=inline
+qwen35-9b.zeroshot    H200       4    4     R    R     20261208-224853-edceabb0  batch_host_prep=inline
+jevk5-9b              H200       4    4     R    R     20261208-225357-f1ad2461  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  H200       32   8     R    R     20261122-181037-5b2031f6  batch_host_prep=overlapped,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  H200       32   16    P    P     20261119-222601-ced5a93f  batch_host_prep=inline,semif_experts_implementation=
 kev-4b.hybrid         H200       16   2     P    P     20261109-230438-b785789f  -
@@ -175,7 +183,9 @@ laya.english          H200       64   32    P    P     20261109-230438-3115efc1 
 laya.english          H200       64   64    P    P     20261109-230603-94e3dd99  laya_mode=graphs
 laya.english          H200       32   32    P    P     20261109-230702-5f3feeec  laya_mode=compile
 laya.english          H200       32   32    P    P     20261109-230958-c55ccaa2  laya_mode=compile_graphs
-qwen3-8b.zeroshot     B200       64   4     P    R     20261109-231135-fd87886c  batch_host_prep=inline
+qwen3-8b.zeroshot     B200       64   1     P    P     20261109-231135-fd87886c  batch_host_prep=inline
+qwen35-9b.zeroshot    B200       4    1     R    R     20261208-224846-724e98ff  batch_host_prep=inline
+jevk5-9b              B200       4    1     R    R     20261208-225259-4d145b79  batch_host_prep=inline
 lfm2-8b-a1b.zeroshot  B200       32   16    R    R     20261122-181855-63c8017d  batch_host_prep=overlapped,semif_experts_implementation=
 lfm2-8b-a1b.zeroshot  B200       32   16    P    P     20261119-222600-33e72d92  batch_host_prep=inline,semif_experts_implementation=
 kev-4b.hybrid         B200       16   8     P    P     20261109-230440-c7b126b6  -
@@ -183,6 +193,29 @@ laya.english          B200       32   16    P    P     20261109-230438-6835673b 
 laya.english          B200       32   16    P    P     20261109-230607-9ea70f2f  laya_mode=graphs
 laya.english          B200       64   16    P    P     20261109-230700-7702ff03  laya_mode=compile
 laya.english          B200       32   32    P    P     20261109-230930-a0cb6370  laya_mode=compile_graphs
+"""  # noqa: E501
+
+# Long states (experiment 4, configs/length_sweep_*.toml): one run per model x GPU x length, the same 32 JEVal
+# rows (state >= 16,384 reference tokens) cut to each length. An entry covers its one length (and, via
+# `nearest`, lengths within 2x of it); `_batch` picks the entry per length, so a run at [128, 16384] takes its
+# 128 batch from _BATCH and its 16384 batch from here. Status R/P as above.
+# At these lengths B = 1 is the fastest batch in 11 of 12 series (a padded batch most likely takes a slower
+# masked-attention path, results/length_findings.md), so most picks are B = 1, several as a plateau: B = 1 is
+# the fastest but 0.92-0.948 kernel-busy.
+_LONG = """
+# model               gpu        tokens batch status run                       setup
+qwen3-8b.zeroshot     L4         4096   1     R      20261208-224621-5303fc4f  batch_host_prep=inline
+qwen3-8b.zeroshot     L4         8192   1     R      20261208-224626-bd6dddbc  batch_host_prep=inline
+qwen3-8b.zeroshot     L4         16384  1     R      20261208-224626-3c574647  batch_host_prep=inline
+lfm2-8b-a1b.zeroshot  L4         4096   1     P      20261208-224627-a371a4b5  batch_host_prep=overlapped,semif_experts_implementation=
+lfm2-8b-a1b.zeroshot  L4         8192   1     P      20261208-224621-91bc1ba0  batch_host_prep=overlapped,semif_experts_implementation=
+lfm2-8b-a1b.zeroshot  L4         16384  1     P      20261208-224628-7e852af8  batch_host_prep=overlapped,semif_experts_implementation=
+qwen3-8b.zeroshot     H100       4096   1     P      20261208-224622-667ad5f5  batch_host_prep=inline
+qwen3-8b.zeroshot     H100       8192   1     P      20261208-224624-d52f680f  batch_host_prep=inline
+qwen3-8b.zeroshot     H100       16384  1     R      20261208-224624-e62dff70  batch_host_prep=inline
+lfm2-8b-a1b.zeroshot  H100       4096   16    R      20261208-224633-7747674a  batch_host_prep=overlapped,semif_experts_implementation=
+lfm2-8b-a1b.zeroshot  H100       8192   1     P      20261208-224619-f86dda7e  batch_host_prep=overlapped,semif_experts_implementation=
+lfm2-8b-a1b.zeroshot  H100       16384  1     P      20261208-224625-84241378  batch_host_prep=overlapped,semif_experts_implementation=
 """  # noqa: E501
 
 # OpenJev on vLLM: jeval_concurrency, 1,000 JEVal questions, steady = < 5% more q/s at the next step and
@@ -238,6 +271,11 @@ def _batch_entry(row: list[str]) -> Entry:
     )
 
 
+def _long_entry(row: list[str]) -> Entry:
+    m, g, n, b, st, run, setup = row
+    return Entry(m, g, {int(n): int(b)}, {int(n): _STATUS[st]}, (run,), _setup(setup))
+
+
 def _concurrency_entry(row: list[str]) -> Entry:
     m, g, c, runs = row
     return Entry(m, g, {0: int(c)}, {0: REACHED}, tuple(runs.split(",")), knob="concurrency")
@@ -253,6 +291,7 @@ def _vl_entry(row: list[str]) -> Entry:
 def _table() -> tuple[Entry, ...]:
     return (
         *map(_batch_entry, _rows(_BATCH)),
+        *map(_long_entry, _rows(_LONG)),
         *map(_concurrency_entry, _rows(_CONCURRENCY)),
         *map(_vl_entry, _rows(_VL)),
     )
@@ -270,19 +309,35 @@ def _matches(e: Entry, settings: Mapping[str, Scalar]) -> bool:
 
 
 def lookup(
-    model: str, gpu: str, settings: Mapping[str, Scalar], *, knob: Knob = "batch", arm: str = ""
+    model: str,
+    gpu: str,
+    settings: Mapping[str, Scalar],
+    *,
+    knob: Knob = "batch",
+    arm: str = "",
+    length: int | None = None,
 ) -> Entry | None:
     """The table entry for this model on this GPU (canonical key) whose setup the run's settings allow:
-    the one with the most lengths reached, then the first listed. None when there is none."""
+    the one with the most lengths reached, then the first listed. None when there is none.
+    Batch entries: with `length`, only entries measured within NEAR of it (short or long table), the
+    nearest measured length winning first; without it, only the short table's (128 / 1024) entries."""
     gpus = int(settings.get("tensor_parallel_size", 1)) if knob == "concurrency" else 1
     hits = [
         e for e in TABLE
         if e.model == model and e.gpu == gpu and e.knob == knob and e.arm == arm and e.gpus == gpus
         and _matches(e, settings)
+        and (knob != "batch" or (128 in e.at if length is None else nearest(e, length) is not None))
     ]  # fmt: skip
     if not hits:
         return None
-    return max(hits, key=lambda e: (sum(s == REACHED for s in e.status.values()), -TABLE.index(e)))
+
+    def closeness(e: Entry) -> float:  # with a length: the entry measured nearest to it first
+        m = nearest(e, length) if length is not None and e.knob == "batch" else None
+        return -abs(math.log(m / length)) if m is not None and length is not None else 0.0
+
+    return max(
+        hits, key=lambda e: (closeness(e), sum(s == REACHED for s in e.status.values()), -TABLE.index(e))
+    )
 
 
 def nearest(e: Entry, length: int) -> int | None:
@@ -441,13 +496,15 @@ def _batch(r: _Run, mode: str, lengths: Sequence[int]) -> bool:
         raise SteadyStateError(f"{r.model} has no steady-state batch: {why}")
     if not lengths:
         raise SteadyStateError(f'[grid] {SIZE_AXIS} = ["steady"] needs [grid] {LENGTH_AXIS}')
-    e = lookup(r.model, r.gpu, r.settings)
     at: dict[int, int] = {}
+    used: list[Entry] = []
     for n in lengths:
+        e = lookup(r.model, r.gpu, r.settings, length=n)
         m = nearest(e, n) if e is not None else None
         if e is not None and m is not None:
             at[n], r.statuses[n] = e.at[m], e.status[m]
             r.sources.add("table")
+            used += [] if e in used else [e]
         elif r.policy == "table":
             raise _missing("batch", r.model, r.gpu, r.settings)
         elif r.model_obj is None:
@@ -457,11 +514,17 @@ def _batch(r: _Run, mode: str, lengths: Sequence[int]) -> bool:
             at[n] = formula(r.gpu, n, active_params=_active_params(r.model_obj), weights_gb=weights)
             r.statuses[n] = PREDICTED
             r.sources.add("formula")
-    if e is not None and "table" in r.sources:
+    for e in used:
         r.runs += e.runs
         for k, v in e.variant.items():  # run the setup the entry was measured under
-            if k not in r.settings and v != VARIANT_DEFAULTS.get(k):
-                r.out.params[k] = v
+            if k in r.settings or v == VARIANT_DEFAULTS.get(k):
+                continue
+            if any(str(o.variant.get(k, VARIANT_DEFAULTS.get(k))) != str(v) for o in used):
+                raise SteadyStateError(
+                    f"{r.model} on {r.gpu}: the table's entries for these lengths were measured with "
+                    f"different {k}; set {k} in the config"
+                )
+            r.out.params[k] = v
     sizes = sorted({s for b in at.values() for s in (bracket(b) if mode == BRACKET else [b])})
     r.out.grid[SIZE_AXIS] = list(sizes)
     r.out.params[SIZES_AT] = format_sizes_at(at)
@@ -590,7 +653,7 @@ def markdown_table() -> str:
     cols += ("Source run",)
     rows = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for e in TABLE:
-        if e.knob != "batch":
+        if e.knob != "batch" or 128 not in e.at:
             continue
         setup = ", ".join(f"{v} {SETUP_WORD.get(k, k)}" for k, v in e.variant.items() if v) or "default"
         reached = {e.status[128], e.status[1024]}
@@ -610,6 +673,20 @@ def markdown_table() -> str:
     for e in TABLE:
         if e.knob == "concurrency":
             rows.append(f"| {e.model} | {e.gpu} | {e.at[0]} | yes | {e.runs[0]} .. {e.runs[-1]} |")
+    return "\n".join(rows)
+
+
+def long_markdown_table() -> str:
+    """The long-state entries (experiment 4) as markdown, one row per model x GPU x length."""
+    cols = ("Model", "GPU", "Setup", "State tokens", "Batch", "Steady state reached?", "Source run")
+    rows = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+    for e in TABLE:
+        if e.knob != "batch" or 128 in e.at:
+            continue
+        ((n, b),) = e.at.items()
+        setup = ", ".join(f"{v} {SETUP_WORD.get(k, k)}" for k, v in e.variant.items() if v) or "default"
+        word = "yes" if e.status[n] == REACHED else "no (plateau)"
+        rows.append(f"| {e.model} | {e.gpu} | {setup} | {n} | {b} | {word} | {e.runs[0]} |")
     return "\n".join(rows)
 
 

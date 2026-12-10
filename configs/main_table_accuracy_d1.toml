@@ -1,0 +1,36 @@
+# Paper main table (exp 2, 2026-12-08): d1-3B's accuracy on the shared question set, the roofline
+# benchmark's natural-length subset (200 JEVal choice/noul questions, <= 16 options, <= 1024 reference tokens,
+# seed 0). Every other batch model already has this subset in its records (configs/roofline_sweep.toml and
+# friends); d1-3B only had the state-length variant, whose cut states make accuracy meaningless.
+# Settings are configs/roofline_sweep.toml's on one L4 (accuracy does not depend on the GPU: the same model's
+# records agree within 1 point across GPUs). Eager only: d1-3b.compiled answers the same.
+# Estimate: ~2 min load + ~3 min for 208 questions + start-up, ~10 min on an L4, ~$0.15.
+#   uv run --group modal s1 submit configs/main_table_accuracy_d1.toml
+benchmarks = ["roofline"]
+
+[launch]
+orchestrator = "modal"
+gpu = "L4"
+gpus = 1
+cpus = 8
+mem = "28G"
+time = "01:00:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+require_gpu = "L4"
+dtype = "bfloat16"
+measure_ceilings = true
+max_prompt_tokens = 16384
+
+[params]
+model = "d1-3b.eager"
+roofline_limit = 200
+roofline_seed = 0
+roofline_max_tokens = 1024
+roofline_max_options = 16
+roofline_warmup = 8
+roofline_counted = 8
+roofline_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"

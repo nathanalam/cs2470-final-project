@@ -249,6 +249,14 @@ class SemIf:
         ids, mask = self._pad(prompts)
         return Prepared(ids=ids, mask=mask, decisions=len(prompts), real_tokens=sum(len(p) for p in prompts))
 
+    def letter_logits(self, requests: Sequence[tuple[str, Mapping[str, object]]]) -> list[list[float]]:
+        """Every decision's option-letter logits (all 26 letters) from one batched forward
+        (benchmarks/readout.py)."""
+        self.decide_batch(requests)
+        if self.last_letter_logits is None:
+            raise RuntimeError("run_batch left no logits")
+        return [[float(x) for x in row] for row in self.last_letter_logits.tolist()]
+
     def pin_batch(self, prepared: Prepared) -> Prepared:
         """Page-lock the host tensors so run_batch's non_blocking copy is a true async copy (overlapped)."""
         return replace(prepared, ids=prepared.ids.pin_memory(), mask=prepared.mask.pin_memory())
