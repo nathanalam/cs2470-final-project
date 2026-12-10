@@ -24,13 +24,38 @@ def _pts(busy, dps, oom=()):
     return out
 
 
-def test_b_star_is_the_smallest_busy_batch_no_larger_batch_beats_by_5pct():
+def test_b_star_is_the_smallest_busy_batch_no_other_batch_beats_by_5pct():
     st = steady(_pts((0.5, 0.8, 0.96, 0.97, 0.98), (10, 18, 30, 33, 34)), 128)
     assert st is not None
     # B=4 is busy but B=8 beats it by 10%; B=8 is busy and B=16 is only 3% faster
     assert st.b_star == 8 and st.plateau == 8 and st.speed == 33
     assert (st.max_busy, st.max_busy_b) == (0.98, 16)
     assert report_steady.busy_str(0.9476) == "0.94" and report_steady.busy_str(1.15) == "1.15"
+
+
+def test_a_faster_smaller_batch_beats_a_busier_larger_one():
+    # long states (results/length_findings.md): B=1 is fastest but 0.93 busy, B=2 is busy but 33% slower.
+    # The pick must be within 5% of the fastest batch, so B* is not reached and the plateau is B=1 (the rule
+    # before 2026-12-08 only compared larger batches and picked B=2).
+    st = steady(_pts((0.93, 0.96, 0.98, 1.02), (3.1, 2.1, 1.9, 2.0)), 8192)
+    assert st is not None
+    assert st.b_star is None and st.plateau == 1 and st.speed == 3.1
+    # a busy batch within 5% of the fastest still qualifies, even when a smaller one is a little faster
+    st = steady(_pts((0.90, 0.96, 0.97), (10.0, 9.8, 9.0)), 128)
+    assert st is not None and st.b_star == 2 and st.plateau == 1
+
+
+def test_no_batch_both_busy_and_near_the_fastest_gives_the_plateau():
+    # exp 2's A100 PCIe shape at 128 tokens: B=1 busy but 93% of the fastest, B=2 fastest but 0.85 busy, B=4
+    # busy but 92%. No batch meets both conditions, so B* is not reached and the plateau is the smallest batch
+    # within 5% of the fastest: here B=2, the fastest itself.
+    st = steady(_pts((1.00, 0.85, 1.02), (93.0, 100.0, 92.0)), 128)
+    assert st is not None
+    assert st.b_star is None and st.plateau == 2 and st.speed == 100.0
+    assert report_steady.b_star_cell(st) == "not reached (plateau B=2)"
+    # the plateau is the smallest batch within 5% of the fastest, not the fastest: B=4 is 2% faster than B=2
+    st = steady(_pts((0.80, 0.85, 0.90), (80.0, 100.0, 102.0)), 128)
+    assert st is not None and st.b_star is None and st.plateau == 2
 
 
 def test_trace_inflation_counts_as_busy_and_oom_points_are_skipped():

@@ -1,0 +1,48 @@
+# Experiment 5 (2026-12-08): HF transformers eager vs vLLM, qwen3-8b.zeroshot, at 4,096-token states. The long
+# half of configs/hf_vs_vllm_short.toml (same two stacks in one container per GPU). Settings are
+# configs/length_sweep_qwen3_s4096.toml's (the same 32 rows with states >= 16,384 tokens, cut to 4,096;
+# max_prompt_tokens 20480), which gave the H100 eager record 20261208-224622-667ad5f5; the H200 had no eager
+# point at 4,096. Grid 1..32 (the pool is 32 rows).
+# readout: the 32 pool rows at B = 1 and B = 32 by each stack.
+# Estimate per GPU: eager ~4 min, vLLM ~3 min + ~3 min engine start, ~5 min image/container: ~15 min.
+# H100 ~$1.0, H200 ~$1.2.
+#   uv run --group modal s1 submit configs/hf_vs_vllm_long.toml
+benchmarks = ["batch", "readout"]
+
+[launch]
+orchestrator = "modal"
+gpu = ["H100", "H200"]
+gpus = 1
+cpus = 8
+mem = "28G"
+time = "01:30:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+dtype = "bfloat16"
+measure_ceilings = true
+max_prompt_tokens = 20480
+semif_max_options = 16
+
+[params]
+batch_host_prep = "inline"
+batch_seed = 0
+batch_pool = 32
+batch_min_state_tokens = 16384
+batch_min_decisions = 16
+batch_min_batches = 4
+batch_trace = 2
+batch_warmup = 8
+batch_max_options = 16
+batch_max_question_tokens = 512
+batch_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"
+readout_batches = "1,32"
+
+[sweep]
+model = ["qwen3-8b.zeroshot", "qwen3-8b.zeroshot-vllm"]
+
+[grid]
+batch_state_tokens = [4096]
+batch_sizes = [1, 2, 4, 8, 16, 32]

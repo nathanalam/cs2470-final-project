@@ -176,6 +176,83 @@ FLOPs over kernel time, so it is the roofline with the host gaps removed.
 - One run per point, eight decisions each. Differences of a few percent are noise. nsys adds some wall time,
   so read kernel time and ratios rather than absolute wall times.
 
+### Counters at the steady-state batch (sampled Nsight Compute, 2026-12-08)
+
+Everything above is batch 1. The paper compares models at each pair's steady-state batch B\* instead
+(docs/steady_state_batch.md), and its claim that they are compute-bound there rests on the cost model:
+1,500-12,000 FLOP/byte against ridges of ~230-245. This run measures it. The `steady_ncu` benchmark
+(src/s1/benchmarks/steady_ncu.py) runs one batch of B\* rows at one state length and profiles a window of
+that forward: kernels 200-800 (H100) or 200-500 (L4) of ~1,000-3,000, i.e. several whole layers past the
+embedding. Metrics: lean (tensor-core ops, DRAM bytes, duration, SM and DRAM speed-of-light %) plus the
+tensor-pipe utilization; clocks unlocked (Modal). Configs: configs/ncu_steady.toml (H100),
+configs/ncu_steady_l4.toml, configs/ncu_steady_kev.toml.
+
+How to read the numbers:
+- **Bytes are DRAM only** (`dram__bytes_read/write`: L2 misses that go to DRAM). L1 and L2 hits are not
+  counted, so this is the traffic the bandwidth roof applies to.
+- **Ridge.** The tables use the spec ridge, dense bf16 peak over datasheet bandwidth: H100 989 TFLOP/s /
+  3.35 TB/s = 295, L4 121 / 0.30 = 403 FLOP/byte. The measured ridges at the top of this page (H100 227, L4
+  245) divide the bf16 GEMM peak we measured (68% and 47% of the datasheet) by measured copy bandwidth, and
+  the GEMM falls further short of its spec than the copy does, so they are lower. Both are given.
+- **SM % and DRAM %** are ncu's speed-of-light throughputs (% of peak sustained), weighted by kernel time.
+  A kernel near 100% on one of them is bound by it; one well under both is bound by neither (latency, size,
+  launch).
+
+| Model | GPU | tokens | B\* | SM % | DRAM % | FLOP/B measured | cost model | / spec ridge | verdict |
+|---|---|---|---|---|---|---|---|---|---|
+| qwen3-8b | H100 | 128 | 4 | 67 | 35 | 375 | 1,940 | 1.27 | mixed, compute-leaning |
+| qwen3-8b | H100 | 1024 | 4 | 69 | 40 | 330 | 4,519 | 1.12 | mixed, compute-leaning |
+| lfm2-8b-a1b | H100 | 128 | 32 | 61 | 48 | 157 | 3,010 | 0.53 | mixed, memory-leaning |
+| lfm2-8b-a1b | H100 | 1024 | 16 | 61 | 44 | 167 | 3,470 | 0.57 | mixed, memory-leaning |
+| kev-4b.hybrid | H100 | 1024 | 2 (plateau) | 52 | 27 | 411 | 635 | 1.39 | overhead (kernel_busy 0.26) |
+| qwen3-8b | L4 | 128 | 4 | 69 | 57 | 324 | 1,940 | 0.80 | mixed, compute-leaning |
+| qwen3-8b | L4 | 1024 | 1 | 67 | 52 | 360 | 1,241 | 0.89 | mixed, compute-leaning |
+| lfm2-8b-a1b | L4 | 128 | 2 (plateau) | 33 | 79 | 126 | 192 | 0.31 | memory-bound |
+| lfm2-8b-a1b | L4 | 1024 | 1 (plateau) | 37 | 75 | 141 | 235 | 0.35 | memory-bound |
+
+Per kernel class: share of kernel time, then that class's SM % / DRAM % of peak.
+
+| Model | GPU | tokens | matmul | attention | elementwise + norm | other (routing, conv mixer, ...) |
+|---|---|---|---|---|---|---|
+| qwen3-8b | H100 | 128 | 53%: 91 / 31 | 7%: 37 / 13 | 40%: 41 / 44 | - |
+| qwen3-8b | H100 | 1024 | 50%: 94 / 36 | 13%: 39 / 8 | 36%: 45 / 56 | - |
+| lfm2-8b-a1b | H100 | 128 | 34%: 84 / 47 | 2%: 55 / 18 | 55%: 51 / 50 | 9%: routing 19 / 64, mixer 77 / 11 |
+| lfm2-8b-a1b | H100 | 1024 | 32%: 85 / 40 | 5%: 53 / 6 | 54%: 51 / 50 | 9%: routing 19 / 66, mixer 76 / 12 |
+| kev-4b.hybrid | H100 | 1024 | 53%: 76 / 31 | 2%: 30 / 9 | 22%: 27 / 17 | 24%: mixer 24 / 23, other 30 / 34 |
+| qwen3-8b | L4 | 128 | 66%: 95 / 43 | 4%: 28 / 36 | 30%: 16 / 90 | - |
+| qwen3-8b | L4 | 1024 | 71%: 86 / 39 | 3%: 64 / 24 | 26%: 16 / 91 | - |
+| lfm2-8b-a1b | L4 | 128 | 73%: 38 / 78 | - | 22%: 23 / 86 | 4%: routing 7 / 45, mixer 49 / 24 |
+| lfm2-8b-a1b | L4 | 1024 | 68%: 46 / 72 | - | 26%: 20 / 86 | 6%: routing 7 / 57, mixer 51 / 27 |
+
+What it says:
+- **The "far right of the ridge" claim is wrong for these forwards.** Measured intensity is 126-411
+  FLOP/byte: near the ridge for the dense models (1.1-1.4x the spec ridge on the H100, 0.8-0.9x on the L4)
+  and below it for lfm2 (0.3-0.6x). The cost model is 5-21x too high at the large-batch points (1,940-4,520
+  modeled vs 157-375 measured) and 1.5-3.4x at B\* = 1-2 (L4, kev). It counts compulsory traffic only: each weight, KV entry and the residual stream
+  once (src/s1/flops.py says it is a lower bound). Eager transformers runs ~60 kernels per layer, and each one
+  writes its activations out and the next reads them back; at B\* = 4-32 those tensors (thousands of tokens x
+  4,096-12,288 channels) do not stay in L2. Even the matmuls alone measure 460-785 FLOP/byte on the H100,
+  far below the analytic GEMM intensity. The cost model's intensity is what a fused implementation could
+  reach, not what these runs do.
+- **Matmuls are compute-bound, the rest is not.** Dense matmuls run at 84-95% of SM peak and 31-47% of DRAM
+  on both GPUs. But they are only 32-53% of kernel time on the H100 (66-71% on the L4).
+- **On the H100 the elementwise kernels are limited by neither unit.** They sit at 41-51% of SM and 44-56% of
+  DRAM peak: small kernels, limited by launch, latency and occupancy, not by bandwidth. So the H100 verdicts
+  are mixed: compute-leaning for qwen3-8b (SM 67-69% vs DRAM 35-40%), memory-leaning for lfm2 (SM 61% vs
+  DRAM 44-48%; intensity below the ridge, tensor pipe ~30%).
+- **That is why H200 ≈ H100 + 4-9%.** The matmul half gains nothing from 1.41x bandwidth, and the elementwise
+  half is not bandwidth-saturated, so it gains little too (1.13x in the batch-1 sampled ncu above).
+- **The L4 differs: its elementwise kernels are bandwidth-saturated** (86-94% of DRAM peak, as in the smoke
+  run), because its 300 GB/s is low enough that even small kernels hit it. qwen3-8b on the L4 is still mixed,
+  compute-leaning (its matmuls are 66-71% of time at 86-95% SM). lfm2 on the L4 runs at B\* = 1-2, where its
+  MoE expert matmuls themselves are memory-bound (DRAM 72-78%, SM 38-46%): memory-bound overall.
+- **kev-4b.hybrid stays overhead-bound.** Its kernels reach SM 52% / DRAM 27%, but the GPU runs kernels only
+  ~26% of the time at 1024 tokens (kernel_busy from the batch sweep), so neither roof applies.
+
+Limits: one forward and one window per point (300-600 kernels); a window past layer 1 omits the embedding
+and LM head; clocks unlocked, so speed-of-light % are against the clocks the card ran at; the H100 and L4
+are the only GPUs measured (B200 skipped for cost). Wall times under ncu are inflated and not used.
+
 ### What this suggests for choosing hardware next
 
 - **Fix the software before buying a GPU.** Past an L4, a batch-1 decision model spends most of its time on
