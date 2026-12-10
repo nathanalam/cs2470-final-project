@@ -1,0 +1,53 @@
+# Experiment 1 (final paper, 2026-12): does batching change the answers? Our throughput numbers are measured
+# at each model's steady-state batch B* (docs/steady_state_batch.md), through semif's left-padded
+# decide_batch, which skips the softmax and checks nothing. batch_check answers 128 rows twice: alone
+# (decide, batch 1, no padding) and inside batches of B* (answer_batch, the same left-padded forward as
+# decide_batch), and records the max / mean |p_batched - p_alone| and the share of argmax flips
+# (batch_check_*). Pass = max diff <= 0.03 (bf16 kernels differ by batch shape; d1-3B's vl_batch check gave
+# ~0.03). The steady sweep point at B* runs after the check, so the record also carries its throughput.
+# B* on the L4 at 128 tokens (steady table): qwen3-8b 4, qwen35-9b 4, jevk5-9b 2, lfm2-8b-a1b 2 (plateau),
+# all with inline host prep (the table's L4 setup, which the runner applies).
+# Same pool settings, seed and tokenizer as configs/steady_state_batch_l4.toml.
+# Estimate: ~3 min load + ~1-2 min check and point per model, 4 models in one L4 container, ~20-25 min:
+# ~$0.35 on Modal (L4 ~$0.80/h plus CPU/memory).
+#   uv run --group modal s1 submit configs/batch_check_l4.toml
+benchmarks = ["batch"]
+
+[launch]
+orchestrator = "modal"
+gpu = "L4"
+gpus = 1
+cpus = 8
+mem = "28G"
+time = "01:30:00"
+
+[invariants]
+gpu_metrics = "detailed"
+gpu_metrics_schema = 1
+gpu = "auto"
+require_gpu = "L4"
+dtype = "bfloat16"
+measure_ceilings = true
+max_prompt_tokens = 16384
+semif_max_options = 16
+
+[params]
+batch_check = true
+batch_check_rows = 128
+batch_check_tol = 0.03
+batch_seed = 0
+batch_pool = 64
+batch_min_decisions = 32
+batch_min_batches = 4
+batch_trace = 2
+batch_warmup = 8
+batch_max_options = 16
+batch_max_question_tokens = 512
+batch_tokenizer_file = "$MODELS_DIR/Qwen3.5-4B-Base/tokenizer.json"
+
+[sweep]
+model = ["lfm2-8b-a1b.zeroshot", "qwen35-9b.zeroshot", "jevk5-9b", "qwen3-8b.zeroshot"]
+
+[grid]
+batch_state_tokens = [128]
+batch_sizes = ["steady"]

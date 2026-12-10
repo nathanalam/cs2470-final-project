@@ -61,6 +61,15 @@ the benchmark then runs only that size at each length (or half, it and double fo
 pick runs out of memory, the benchmark halves it until a batch fits and records the batch it used as
 `batch_s<L>_steady_fallback` (0 if even B = 1 did not fit), next to the pick's `_oom` = 1.
 
+`batch_check = true` first checks that batching does not change the answers (decide_batch skips the softmax,
+so a padding or masking bug would not fail the sweep): `batch_check_rows` (default 128) pool rows, each
+answered alone by `decide` and inside a batch of the steady pick (or `batch_check_size`) by the model's
+    answer_batch(requests) -> [{key: answer}]   one batched pass, answers as decide's, one dict per request
+`batch_check_{max_diff, mean_diff}` are the largest and mean |p_batched - p_alone| over every option,
+`batch_check_flip_share` the share of questions whose most likely option changes, and `batch_check_pass` = 1
+when max_diff <= `batch_check_tol` (0.03: bf16 kernels differ by batch shape, so expect ~1e-2, not 0).
+Per length: `batch_check_s<L>_*`. See batch_check().
+
 The model may implement `after_warmup()` (called after each point's warm-up; kev captures pending CUDA
 graphs) and `profiler(on)` (needed for batch_nsys).
 
@@ -82,11 +91,11 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Protocol, cast
 
 from .. import env, flops, nsys, steady_state
 from ..record import Metrics
-from ..registry import Settings, benchmark, get_int, get_str, note
+from ..registry import Settings, benchmark, get_bool, get_float, get_int, get_str, note
 from . import jeval, roofline
 from .shape_sweep import FileTokenCounter, WordCounter, parse_int_list
 
@@ -219,10 +228,13 @@ def _counter(settings: Settings) -> roofline.FittingCounter:
     return FileTokenCounter(str(env.resolve_path(path))) if path else WordCounter()
 
 
-def pools(settings: Settings, lengths: Sequence[int], size: int) -> dict[int, list[jeval.Row]]:
-    """{length: the pool's rows cut to it}: roofline.length_rows with this benchmark's settings."""
+def pools(
+    settings: Settings, lengths: Sequence[int], size: int, *, per: int = 0
+) -> dict[int, list[jeval.Row]]:
+    """{length: the pool's rows cut to it}: roofline.length_rows with this benchmark's settings; `per` rows
+    (else batch_pool, default `size`)."""
     keys: Settings = {
-        "roofline_per_length": get_int(settings, "batch_pool", size),
+        "roofline_per_length": per or get_int(settings, "batch_pool", size),
         "roofline_seed": get_int(settings, "batch_seed", 0),
         "roofline_max_options": get_int(settings, "batch_max_options", 16),
         "roofline_max_question_tokens": get_int(settings, "batch_max_question_tokens", 512),
@@ -408,6 +420,7 @@ def run(model: object, settings: Settings) -> Metrics:
         raise ValueError(f"batch_host_prep must be one of {', '.join(HOST_PREP)}, got {host_prep!r}")
     sweep = _Sweep(m, pools(settings, lengths, max(sizes)), settings, host_prep, arch, sizes_kw,
                    get_int(settings, "batch_trace", 2))  # fmt: skip
+    checked = batch_check(m, settings, lengths, sizes) if get_bool(settings, "batch_check", False) else {}
     out: Metrics = {}
     for length in lengths:
         for size in steady_state.sizes_for(settings, length, sizes):
@@ -420,9 +433,188 @@ def run(model: object, settings: Settings) -> Metrics:
             note(f"batch_s{length}_steady_fallback", f"B={size} out of memory; ran B={ran or 'none'}")
     return (
         headline(out, lengths, sizes)
+        | checked
         | {"batch_lengths": float(len(lengths)), "batch_sizes": float(len(sizes))}
         | out
     )
+
+
+Answer = Mapping[str, object]
+
+
+def answer_probs(a: Answer) -> list[float]:
+    """An answer's probabilities in option order; a noul answer is (P(true), P(false))."""
+    if a["type"] == "noul":
+        p = float(cast("float", a["noul"]))
+        return [p, 1 - p]
+    probs = a.get("probabilities")
+    if not isinstance(probs, Mapping):
+        raise TypeError(f"a {a['type']} answer without probabilities: {a!r}")
+    return [float(cast("float", v)) for v in probs.values()]
+
+
+def _argmax(xs: Sequence[float]) -> int:
+    return max(range(len(xs)), key=xs.__getitem__)
+
+
+def compare_answers(
+    prefix: str, single: Sequence[Mapping[str, Answer]], batched: Sequence[Mapping[str, Answer]]
+) -> Metrics:
+    """`prefix`{max_diff, mean_diff, flip_share, flips, n}: the largest and the mean |p_batched - p_single|
+    over every option of every question, and the share of questions whose argmax option differs."""
+    if len(single) != len(batched):
+        raise ValueError(f"{len(single)} single answers but {len(batched)} batched ones")
+    diffs: list[float] = []
+    flips = n = 0
+    for one, many in zip(single, batched, strict=True):
+        if one.keys() != many.keys():
+            raise ValueError(f"question keys differ: {sorted(one)} vs {sorted(many)}")
+        for key, a in one.items():
+            p, q = answer_probs(a), answer_probs(many[key])
+            if len(p) != len(q):
+                raise ValueError(f"question {key}: {len(p)} options alone but {len(q)} batched")
+            diffs += [abs(x - y) for x, y in zip(p, q, strict=True)]
+            flips += _argmax(p) != _argmax(q)
+            n += 1
+    return {
+        f"{prefix}max_diff": max(diffs, default=math.nan),
+        f"{prefix}mean_diff": statistics.fmean(diffs) if diffs else math.nan,
+        f"{prefix}flip_share": _ratio(flips, n),
+        f"{prefix}flips": float(flips),
+        f"{prefix}n": float(n),
+    }
+
+
+def per_request(
+    single: Sequence[Mapping[str, Answer]], batched: Sequence[Mapping[str, Answer]]
+) -> list[tuple[float, bool]]:
+    """(largest |dp| over its questions' options, whether any question's argmax changed) per request."""
+    out: list[tuple[float, bool]] = []
+    for one, many in zip(single, batched, strict=True):
+        diff, flip = 0.0, False
+        for key, a in one.items():
+            p, q = answer_probs(a), answer_probs(many[key])
+            diff = max(diff, *(abs(x - y) for x, y in zip(p, q, strict=True)))
+            flip |= _argmax(p) != _argmax(q)
+        out.append((diff, flip))
+    return out
+
+
+def pads(lengths: Sequence[int], size: int) -> list[int]:
+    """Pad tokens per request when requests of these prompt lengths are answered in batches of `size` as
+    answered_in_batches forms them (the last batch filled up from the start)."""
+    out: list[int] = []
+    for k in range(0, len(lengths), size):
+        width = max(lengths[(k + j) % len(lengths)] for j in range(size))
+        out += [width - lengths[i] for i in range(k, min(k + size, len(lengths)))]
+    return out
+
+
+def padding_split(prefix: str, rows: Sequence[tuple[float, bool]], pad: Sequence[int]) -> Metrics:
+    """`prefix`{un,}padded_{max_diff, n, flips}: the requests that were the longest of their batch (no
+    padding: any difference is the batch shape's kernels) against the padded ones, and the diff's
+    correlation with the pad count (pad_corr)."""
+    out: Metrics = {}
+    for name, keep in (("unpadded", lambda n: n == 0), ("padded", lambda n: n > 0)):
+        sel = [r for r, n in zip(rows, pad, strict=True) if keep(n)]
+        out[f"{prefix}{name}_n"] = float(len(sel))
+        out[f"{prefix}{name}_max_diff"] = max((d for d, _ in sel), default=math.nan)
+        out[f"{prefix}{name}_flips"] = float(sum(f for _, f in sel))
+    diffs = [d for d, _ in rows]
+    if len(set(pad)) > 1 and len(set(diffs)) > 1:
+        out[f"{prefix}pad_corr"] = statistics.correlation([float(n) for n in pad], diffs)
+    return out
+
+
+def check_size(settings: Settings, length: int, sizes: Sequence[int]) -> int:
+    """The batch the check answers in: `batch_check_size`, else the steady pick at `length` (when the grid
+    asked for "steady"), else the grid's largest size."""
+    if b := get_int(settings, "batch_check_size", 0):
+        return b
+    raw = settings.get(steady_state.SIZES_AT)
+    if isinstance(raw, str) and raw:
+        return steady_state.parse_sizes_at(raw)[length]
+    return max(sizes)
+
+
+def answered_in_batches(m: object, reqs: Sequence[Request], size: int) -> list[Mapping[str, Answer]]:
+    """Every request answered inside a batch of exactly `size` (the last batch is filled up with the first
+    requests again, and their second answers dropped), via the model's answer_batch."""
+    answer_batch = getattr(m, "answer_batch", None)
+    if not callable(answer_batch):
+        raise TypeError(f"batch_check needs a model with .answer_batch(); got {type(m).__name__}")
+    out: list[Mapping[str, Answer]] = []
+    for k in range(0, len(reqs), size):
+        chunk = [reqs[(k + j) % len(reqs)] for j in range(size)]
+        got = list(answer_batch(chunk))
+        if len(got) != size:
+            raise ValueError(f"answer_batch returned {len(got)} answers for {size} requests")
+        out += got[: min(size, len(reqs) - k)]
+    return out
+
+
+def batch_check(m: Batched, settings: Settings, lengths: Sequence[int], sizes: Sequence[int]) -> Metrics:
+    """batch_check = true: `batch_check_rows` pool rows (default 128) answered alone (decide, batch 1) and
+    inside batches of the check size (answer_batch), at every length; `batch_check_s<L>_*` per length
+    (compare_answers, plus `_batch`, the size used: the pick halved if it ran out of memory; with the model's
+    `prompt_tokens(state, questions) -> [tokens per question]`, also padding_split and a `_worst` note naming
+    the 8 rows with the largest diff and their pad counts) and the pooled
+    `batch_check_{max_diff, mean_diff, flip_share, flips, n}` over all lengths. `batch_check_pass` is 1 when
+    the pooled max_diff is at most `batch_check_tol` (default 0.03, bf16 kernels differ by batch shape)."""
+    decide = getattr(m, "decide", None)
+    if not callable(decide):
+        raise TypeError(f"batch_check needs a model with .decide(); got {type(m).__name__}")
+    n_rows = get_int(settings, "batch_check_rows", 128)
+    pool = pools(settings, lengths, n_rows, per=n_rows)
+    out: Metrics = {}
+    single_all: list[Mapping[str, Answer]] = []
+    batched_all: list[Mapping[str, Answer]] = []
+    for length in lengths:
+        reqs = requests(pool[length])
+        single = [cast("Mapping[str, Answer]", decide(s, q)) for s, q in reqs]
+        m.take_forwards()
+        size, batched = check_size(settings, length, sizes), None
+        for b in [size, *steady_state.fallback_sizes(size)]:
+            try:
+                batched = answered_in_batches(m, reqs, b)
+            except Exception as e:
+                if not _is_oom(e):
+                    raise
+                m.take_forwards()
+                _free_cuda()
+                print(f"batch: check L={length} B={b} out of memory", flush=True)
+                continue
+            size = b
+            break
+        m.take_forwards()
+        if batched is None:
+            out[f"batch_check_s{length}_batch"] = 0.0
+            continue
+        prefix = f"batch_check_s{length}_"
+        out |= compare_answers(prefix, single, batched) | {f"{prefix}batch": float(size)}
+        tokens = getattr(m, "prompt_tokens", None)
+        if callable(tokens):
+            rows = per_request(single, batched)
+            pad = pads([max(cast("Sequence[int]", tokens(s, q))) for s, q in reqs], size)
+            out |= padding_split(prefix, rows, pad)
+            worst = sorted(range(len(rows)), key=lambda i: -rows[i][0])[:8]
+            note(f"{prefix}worst", "; ".join(
+                f"{pool[length][i].id} pad={pad[i]} dp={rows[i][0]:.3f}{' flip' if rows[i][1] else ''}"
+                for i in worst
+            ))  # fmt: skip
+        single_all += single
+        batched_all += batched
+        print(
+            f"batch: check L={length} B={size}: max |dp| {out[f'{prefix}max_diff']:.4f}, "
+            f"mean {out[f'{prefix}mean_diff']:.5f}, "
+            f"argmax flips {int(out[f'{prefix}flips'])}/{int(out[f'{prefix}n'])}",
+            flush=True,
+        )
+    pooled = compare_answers("batch_check_", single_all, batched_all)
+    tol = get_float(settings, "batch_check_tol", 0.03)
+    pooled["batch_check_pass"] = float(pooled["batch_check_max_diff"] <= tol)
+    pooled["batch_check_tol"] = tol
+    return pooled | out
 
 
 def measure_point(
